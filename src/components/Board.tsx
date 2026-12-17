@@ -217,7 +217,7 @@ function Section({ space, index, dimmed }: { space: Space; index: number; dimmed
       </button>
       <div className="flex items-center gap-3 border-b border-border-subtle py-2 pr-3 pl-5 text-[12px] text-fg-subtle">
         {/* Takes no part in how wide the section is: long questions wrap over its lanes. */}
-        <p className="w-0 min-w-0 flex-1 py-1">{space.question}</p>
+        <p className="my-1 line-clamp-4 w-0 min-w-0 flex-1 whitespace-pre-line">{space.question}</p>
         <button type="button" data-card onClick={() => edit({ type: "space", id: space.id })} className="shrink-0 rounded px-1.5 py-1 text-fg-faint hover:bg-bg-hover hover:text-fg">
           Edit
         </button>

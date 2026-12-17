@@ -88,7 +88,8 @@ export function ShortcutsDialog() {
 
 const field = "h-8 w-full rounded-md border border-border bg-bg-inset px-2 text-[13px] text-fg outline-none focus:border-accent";
 
-const textArea = cn(field, "selectable h-auto resize-none py-1.5 leading-5");
+/** Grows with its text from three lines to half the window, then scrolls. */
+const textArea = cn(field, "selectable field-sizing-content h-auto max-h-[50vh] min-h-[74px] resize-none py-1.5 leading-5");
 
 /** The dialog that creates or changes a problem space, a group or a task. */
 export function EditDialog() {
@@ -199,7 +200,7 @@ function SpaceForm({ id }: { id?: string }) {
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Checkout" className={field} />
       </Field>
       <Field label="What do you want to understand?" optional>
-        <textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={2} placeholder="Why do shoppers leave with a full cart?" className={textArea} />
+        <textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={4} placeholder="Why do shoppers leave with a full cart?" className={textArea} />
       </Field>
     </EditForm>
   );
