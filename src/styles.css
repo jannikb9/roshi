@@ -264,8 +264,3 @@
     transform: scale(0.92) translateY(6px);
   }
 }
-
-/* The board's flight to what's focused. Off while panning or zooming by hand. */
-@utility board-fly {
-  transition: transform 0.45s cubic-bezier(0.3, 0.7, 0.2, 1);
-}

@@ -1,5 +1,5 @@
 import { CircleDashed, CirclePause, Clock, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { cn, plural } from "../lib/utils";
 import { focusedSpace, laneItems, useStore } from "../store";
 import type { Area, Space, Task } from "../types";
@@ -17,6 +17,79 @@ const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2;
 const clamp = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
 
+/** `v` zoomed to `k`, with the point at `px`, `py` of the viewport staying where it is. */
+const zoomed = (v: View, k: number, px: number, py: number): View => ({ k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k });
+
+const FLIGHT_MS = 450;
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+
+/**
+ * Where the board is, and how it moves there. A flight is stepped here rather than left to a CSS
+ * transition, so that the board can be moved while it's under way: panning shifts the whole flight,
+ * which goes on zooming, and zooming by hand takes over from wherever it has got to.
+ */
+function useView() {
+  const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.5 });
+  const now = useRef(view);
+  const flight = useRef<{ from: View; to: View; start: number; frame: number } | null>(null);
+
+  const show = useCallback((next: View) => {
+    now.current = next;
+    setView(next);
+  }, []);
+  const land = useCallback(() => {
+    if (flight.current) cancelAnimationFrame(flight.current.frame);
+    flight.current = null;
+  }, []);
+  useEffect(() => land, [land]);
+
+  const fly = useCallback(
+    (to: View) => {
+      land();
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return show(to);
+      const step = () => {
+        const f = flight.current!;
+        const t = Math.min(1, (performance.now() - f.start) / FLIGHT_MS);
+        const at = (a: number, b: number) => a + (b - a) * easeOut(t);
+        show({ x: at(f.from.x, f.to.x), y: at(f.from.y, f.to.y), k: at(f.from.k, f.to.k) });
+        if (t < 1) f.frame = requestAnimationFrame(step);
+        else flight.current = null;
+      };
+      flight.current = { from: now.current, to, start: performance.now(), frame: requestAnimationFrame(step) };
+    },
+    [land, show],
+  );
+  const pan = useCallback(
+    (dx: number, dy: number) => {
+      const shift = (v: View): View => ({ ...v, x: v.x + dx, y: v.y + dy });
+      const f = flight.current;
+      if (f) {
+        f.from = shift(f.from);
+        f.to = shift(f.to);
+      }
+      show(shift(now.current));
+    },
+    [show],
+  );
+  /** Zooms at once around a point, as a pinch does. */
+  const zoomAt = useCallback(
+    (factor: number, px: number, py: number) => {
+      land();
+      show(zoomed(now.current, clamp(now.current.k * factor), px, py));
+    },
+    [land, show],
+  );
+  /** Flies to a zoom around a point. Pressed again meanwhile, it adds to where the flight is going. */
+  const flyZoom = useCallback(
+    (factor: number, px: number, py: number) => {
+      const going = flight.current?.to ?? now.current;
+      fly(zoomed(going, clamp(going.k * factor), px, py));
+    },
+    [fly],
+  );
+  return { view, fly, pan, zoomAt, flyZoom };
+}
+
 /**
  * An endless canvas, as in Figma: every problem space is a section on it, as large as what was
  * found there. Scroll pans, pinch or ⌘-scroll zooms, dragging the background pans. Focusing a
@@ -25,8 +98,7 @@ const clamp = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
 export function Board() {
   const viewport = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.5 });
-  const [flying, setFlying] = useState(false);
+  const { view, fly, pan, zoomAt, flyZoom } = useView();
   const spaces = useStore((s) => s.spaces);
   const focus = useStore((s) => s.focus);
   const flight = useStore((s) => s.flight);
@@ -49,9 +121,8 @@ export function Board() {
     const width = (Math.max(...boxes.map((b) => b.right)) - worldBox.left) / scale - left;
     const height = (Math.max(...boxes.map((b) => b.bottom)) - worldBox.top) / scale - top;
     const k = clamp(Math.min(maxZoom, (vp.clientWidth - margin * 2) / width, (vp.clientHeight - margin * 2) / height));
-    setFlying(true);
-    setView({ k, x: vp.clientWidth / 2 - (left + width / 2) * k, y: vp.clientHeight / 2 - (top + height / 2) * k });
-  }, []);
+    fly({ k, x: vp.clientWidth / 2 - (left + width / 2) * k, y: vp.clientHeight / 2 - (top + height / 2) * k });
+  }, [fly]);
 
   // Fly again when the viewport changes size (the window, the inspector, the log) or fonts arrive.
   const [resized, setResized] = useState(0);
@@ -82,43 +153,30 @@ export function Board() {
     const vp = viewport.current!;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      setFlying(false);
+      if (!e.ctrlKey && !e.metaKey) return pan(-e.deltaX, -e.deltaY);
       const box = vp.getBoundingClientRect();
-      setView((v) => {
-        if (!e.ctrlKey && !e.metaKey) return { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
-        const k = clamp(v.k * Math.exp(-e.deltaY * 0.01));
-        const px = e.clientX - box.left;
-        const py = e.clientY - box.top;
-        return { k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k };
-      });
+      zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - box.left, e.clientY - box.top);
     };
     vp.addEventListener("wheel", onWheel, { passive: false });
     return () => vp.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [pan, zoomAt]);
 
   const drag = useRef<{ x: number; y: number } | null>(null);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("[data-card], [data-controls]")) return;
     drag.current = { x: e.clientX, y: e.clientY };
     e.currentTarget.setPointerCapture(e.pointerId);
-    setFlying(false);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const from = drag.current;
     if (!from) return;
     drag.current = { x: e.clientX, y: e.clientY };
-    setView((v) => ({ ...v, x: v.x + e.clientX - from.x, y: v.y + e.clientY - from.y }));
+    pan(e.clientX - from.x, e.clientY - from.y);
   };
 
   const zoomBy = (factor: number) => {
     const vp = viewport.current!;
-    setFlying(true);
-    setView((v) => {
-      const k = clamp(v.k * factor);
-      const cx = vp.clientWidth / 2;
-      const cy = vp.clientHeight / 2;
-      return { k, x: cx - ((cx - v.x) / v.k) * k, y: cy - ((cy - v.y) / v.k) * k };
-    });
+    flyZoom(factor, vp.clientWidth / 2, vp.clientHeight / 2);
   };
 
   // The dot grid keeps a readable pitch at any zoom.
@@ -140,7 +198,7 @@ export function Board() {
     >
       <div
         ref={world}
-        className={cn("absolute top-0 left-0 w-[1960px] origin-top-left will-change-transform", flying && "board-fly")}
+        className="absolute top-0 left-0 w-[1960px] origin-top-left will-change-transform"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, "--k": view.k } as CSSProperties}
       >
         {/* Wraps like text: spaces fill a row, then the next. Each is as tall as its longest lane. */}
@@ -179,8 +237,8 @@ export function Board() {
   );
 }
 
-/** A problem space: a labelled frame with one lane per area. */
-function Section({ space, index, dimmed }: { space: Space; index: number; dimmed: boolean }) {
+/** A problem space: a labelled frame with one lane per area. Kept as it is while the board moves. */
+const Section = memo(function Section({ space, index, dimmed }: { space: Space; index: number; dimmed: boolean }) {
   const areas = useStore((s) => s.areas);
   const items = useStore((s) => s.items);
   const focused = useStore((s) => s.focus.type === "space" && s.focus.id === space.id);
@@ -241,7 +299,7 @@ function Section({ space, index, dimmed }: { space: Space; index: number; dimmed
       </div>
     </section>
   );
-}
+});
 
 function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
