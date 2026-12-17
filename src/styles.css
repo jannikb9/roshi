@@ -1,0 +1,271 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+ * Design tokens, following GitHub's Primer palette so reviews look like they do on GitHub.
+ * Dark is the primary theme; light mirrors it.
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: #0d1117;
+  --bg-sidebar: #161b22;
+  --bg-raised: #161b22;
+  --bg-hover: #1f252d;
+  --bg-active: #262c36;
+  --bg-inset: #010409;
+
+  --border: #30363d;
+  --border-subtle: #21262d;
+  --border-strong: #484f58;
+
+  --fg: #f0f6fc;
+  --fg-muted: #d1d7e0;
+  --fg-subtle: #9198a1;
+  --fg-faint: #6e7681;
+
+  --accent: #4493f8;
+  --accent-fg: #ffffff;
+  --accent-soft: rgb(56 139 253 / 0.15);
+
+  /* GitHub's green primary buttons ("Comment"). */
+  --primary: #238636;
+  --primary-hover: #29903b;
+  --primary-fg: #ffffff;
+
+  --add: #3fb950;
+  --add-bg: rgb(46 160 67 / 0.15);
+  --add-gutter: rgb(63 185 80 / 0.3);
+  --add-word: rgb(46 160 67 / 0.4);
+  --del: #f85149;
+  --del-bg: rgb(248 81 73 / 0.1);
+  --del-gutter: rgb(248 81 73 / 0.3);
+  --del-word: rgb(248 81 73 / 0.4);
+  --mod: #d29922;
+  --ren: #ab7df8;
+  /* GitHub's "merged" purple. */
+  --merged: #ab7df8;
+  --merged-soft: rgb(171 125 248 / 0.15);
+
+  --hunk-bg: rgb(56 139 253 / 0.1);
+  --hunk-fg: #9198a1;
+
+  --ring: rgb(68 147 248 / 0.6);
+
+  /* Pull requests: what's new since you last looked (orange), and checks' states. */
+  --news: #f0883e;
+  --news-soft: rgb(240 136 62 / 0.14);
+  /* GitHub's underline under the active tab. */
+  --tab: #f78166;
+  --warn: #d29922;
+  --warn-soft: rgb(210 153 34 / 0.15);
+  --ok-soft: rgb(46 160 67 / 0.15);
+  --bad-soft: rgb(248 81 73 / 0.12);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --bg: #ffffff;
+    --bg-sidebar: #f6f8fa;
+    --bg-raised: #f6f8fa;
+    --bg-hover: #eff2f5;
+    --bg-active: #e6eaef;
+    --bg-inset: #f6f8fa;
+
+    --border: #d1d9e0;
+    --border-subtle: #e6eaef;
+    --border-strong: #afb8c1;
+
+    --fg: #1f2328;
+    --fg-muted: #393f46;
+    --fg-subtle: #59636e;
+    --fg-faint: #818b98;
+
+    --accent: #0969da;
+    --accent-fg: #ffffff;
+    --accent-soft: rgb(9 105 218 / 0.1);
+
+    --primary: #1f883d;
+    --primary-hover: #1c8139;
+    --primary-fg: #ffffff;
+
+    --add: #1a7f37;
+    --add-bg: #dafbe1;
+    --add-gutter: #aceebb;
+    --add-word: #aceebb;
+    --del: #d1242f;
+    --del-bg: #ffebe9;
+    --del-gutter: #ffcecb;
+    --del-word: rgb(255 129 130 / 0.4);
+    --mod: #9a6700;
+    --ren: #8250df;
+    --merged: #8250df;
+    --merged-soft: rgb(130 80 223 / 0.1);
+
+    --hunk-bg: #ddf4ff;
+    --hunk-fg: #59636e;
+
+    --ring: rgb(9 105 218 / 0.5);
+
+    --news: #bc4c00;
+    --news-soft: rgb(188 76 0 / 0.1);
+    --tab: #fd8c73;
+    --warn: #9a6700;
+    --warn-soft: #fff8c5;
+    --ok-soft: #dafbe1;
+    --bad-soft: #ffebe9;
+  }
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --color-bg: var(--bg);
+  --color-bg-sidebar: var(--bg-sidebar);
+  --color-bg-raised: var(--bg-raised);
+  --color-bg-hover: var(--bg-hover);
+  --color-bg-active: var(--bg-active);
+  --color-bg-inset: var(--bg-inset);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-fg-faint: var(--fg-faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-fg: var(--primary-fg);
+  --color-add: var(--add);
+  --color-add-bg: var(--add-bg);
+  --color-add-gutter: var(--add-gutter);
+  --color-del: var(--del);
+  --color-del-bg: var(--del-bg);
+  --color-del-gutter: var(--del-gutter);
+  --color-mod: var(--mod);
+  --color-ren: var(--ren);
+  --color-merged: var(--merged);
+  --color-merged-soft: var(--merged-soft);
+  --color-hunk-bg: var(--hunk-bg);
+  --color-hunk-fg: var(--hunk-fg);
+  --color-ring: var(--ring);
+  --color-news: var(--news);
+  --color-news-soft: var(--news-soft);
+  --color-tab: var(--tab);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad-soft: var(--bad-soft);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg-sidebar);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    font-feature-settings: "cv11", "ss03";
+    -webkit-font-smoothing: antialiased;
+    /* App chrome is not a document: no text selection or I-beam except where opted in. */
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+    overflow: hidden;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  button {
+    cursor: default;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--border-strong);
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+/* Two small hops, for an icon asking for attention (the sidebar's clean-up button). */
+@utility animate-jump {
+  animation: jump 0.9s ease-out;
+}
+
+@keyframes jump {
+  0%,
+  45%,
+  100% {
+    transform: translateY(0);
+  }
+  20% {
+    transform: translateY(-5px) rotate(-8deg);
+  }
+  65% {
+    transform: translateY(-3px) rotate(6deg);
+  }
+}
+
+@utility sidebar-surface {
+  background: var(--bg-sidebar);
+}
+
+@utility selectable {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A problem or finding landing on the board: it grows in, so the section makes room visibly. */
+@utility animate-arrive {
+  animation: arrive 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(6px);
+  }
+}
+
+/* The board's flight to what's focused. Off while panning or zooming by hand. */
+@utility board-fly {
+  transition: transform 0.45s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
