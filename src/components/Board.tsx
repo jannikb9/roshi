@@ -1,7 +1,8 @@
-import { ChevronRight, CircleDashed, CirclePause, Clock, Layers, LoaderCircle, Maximize, Minus, Plus, type LucideIcon } from "lucide-react";
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { ChevronRight, CircleDashed, CirclePause, Clock, Layers, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { cn, plural } from "../lib/utils";
-import { canGroup, focusedSpace, laneItems, useStore } from "../store";
+import { focusedSpace, laneItems, useStore, type Place } from "../store";
 import type { Area, Space, Task } from "../types";
 import { Card } from "./Card";
 import { firstLine, Markdown } from "./Markdown";
@@ -107,6 +108,8 @@ export function Board() {
   const edit = useStore((s) => s.edit);
   const loadError = useStore((s) => s.loadError);
   const loaded = useStore((s) => s.flight > 0);
+  const moveError = useStore((s) => s.moveError);
+  const set = useStore((s) => s.set);
 
   /** Flies so the targets are centred and fit together, at no more than `maxZoom`. */
   const flyTo = useCallback((targets: Element[], maxZoom: number, margin: number) => {
@@ -221,6 +224,13 @@ export function Board() {
         </div>
       )}
 
+      {moveError && (
+        <div data-controls role="alert" className="absolute bottom-3 left-3 flex max-w-96 items-center gap-2 rounded-lg border border-border bg-bg-raised py-1.5 pr-1.5 pl-3 text-[12px] text-del shadow-lg shadow-black/20">
+          <span className="min-w-0 break-words">{moveError}</span>
+          <Button onClick={() => set({ moveError: null })}>OK</Button>
+        </div>
+      )}
+
       <div data-controls className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border border-border bg-bg-raised p-1 shadow-lg shadow-black/20">
         <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
           <Minus className="size-3.5" />
@@ -238,7 +248,7 @@ export function Board() {
   );
 }
 
-/** A problem space: a labelled frame with one lane per area. Kept as it is while the board moves. */
+/** A problem space: a labelled frame with its tasks in no group, then a lane per area. Kept as it is while the board moves. */
 const Section = memo(function Section({ space, index, dimmed }: { space: Space; index: number; dimmed: boolean }) {
   const areas = useStore((s) => s.areas);
   const items = useStore((s) => s.items);
@@ -275,21 +285,29 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
         </span>
       </button>
       <Description space={space} />
-      <div className="flex items-start gap-5 p-5">
-        {lanes.map((area) => (
-          <Lane key={area.id} area={area} />
-        ))}
+      {/* The columns are all as tall as the longest, so a task can be dropped anywhere below a short one. */}
+      <div className="flex gap-5 p-5">
         {/* Tasks in no group. Until there are groups these are simply the tasks. */}
-        <div className={cn("flex shrink-0 flex-col gap-2.5", (ungrouped.length > 0 || !lanes.length) && "w-[280px]")}>
-          {ungrouped.length > 0 && lanes.length > 0 && <div className="flex h-5 items-center text-[11px] font-semibold tracking-wide text-fg-faint uppercase">No group</div>}
+        <Column spaceId={space.id} areaId={null}>
+          {lanes.length > 0 && <div className="flex h-5 items-center text-[11px] font-semibold tracking-wide text-fg-faint uppercase">No group</div>}
           {ungrouped.map((task) => (
             <NewTask key={task.id} task={task} />
           ))}
-          <div className="flex flex-col items-start gap-1">
-            <AddButton label="New task" onClick={() => edit({ type: "task", spaceId: space.id })} />
-            {canGroup(tasks, space.id) && <AddButton icon={Layers} label="Group tasks" onClick={() => edit({ type: "area", spaceId: space.id })} />}
-          </div>
-        </div>
+          <AddButton label="New task" onClick={() => edit({ type: "task", spaceId: space.id })} />
+        </Column>
+        {lanes.map((area) => (
+          <Lane key={area.id} area={area} />
+        ))}
+        {/* Looks like a group's heading, and is where the next group's will be. */}
+        <button
+          type="button"
+          data-card
+          onClick={() => edit({ type: "area", spaceId: space.id })}
+          className="flex h-5 shrink-0 items-center gap-1.5 self-start rounded text-[11px] font-semibold tracking-wide whitespace-nowrap text-fg-faint uppercase hover:text-fg"
+        >
+          <Layers className="size-3.5" />
+          New group
+        </button>
       </div>
     </section>
   );
@@ -351,31 +369,132 @@ function Description({ space }: { space: Space }) {
   );
 }
 
-function AddButton({ label, icon: Icon = Plus, onClick }: { label: string; icon?: LucideIcon; onClick: () => void }) {
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" data-card onClick={onClick} className="flex h-6 items-center gap-1.5 rounded-md px-1.5 text-[12px] whitespace-nowrap text-fg-faint hover:bg-bg-hover hover:text-fg">
-      <Icon className="size-3.5" />
+    <button type="button" data-card onClick={onClick} className="flex h-6 items-center gap-1.5 self-start rounded-md px-1.5 text-[12px] whitespace-nowrap text-fg-faint hover:bg-bg-hover hover:text-fg">
+      <Plus className="size-3.5" />
       {label}
     </button>
   );
 }
 
-/** A task that was created and that nothing has worked on. Clicking it opens it. */
+/** A column that tasks can be dropped in. */
+function Column({ id, spaceId, areaId, children }: Place & { id?: string; children: ReactNode }) {
+  const over = useStore((s) => s.dropAt?.spaceId === spaceId && s.dropAt.areaId === areaId);
+  return (
+    <div id={id} data-column data-space={spaceId} data-area={areaId ?? undefined} className="relative flex w-[280px] shrink-0 flex-col gap-2.5">
+      {over && <div className="pointer-events-none absolute -inset-2 rounded-xl border border-accent bg-accent/5" />}
+      {children}
+    </div>
+  );
+}
+
+/** The column at a point of the window, unless the task is already in it. */
+function placeAt(x: number, y: number, task: Task): Place | null {
+  const column = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-column]");
+  if (!column) return null;
+  const place = { spaceId: column.dataset.space!, areaId: column.dataset.area ?? null };
+  return place.spaceId === task.spaceId && place.areaId === task.areaId ? null : place;
+}
+
+/** How far the pointer goes before a press is a drag and no longer a click. */
+const DRAG_FROM = 5;
+
+/** Lets a task be dragged to another column. Esc leaves it where it is. */
+function useTaskDrag(task: Task) {
+  const set = useStore((s) => s.set);
+  const moveTask = useStore((s) => s.moveTask);
+  const press = useRef<{ x: number; y: number; left: number; top: number; width: number; scale: number } | null>(null);
+  const dragged = useRef(false);
+  /** Where the copy under the pointer is, while there is one. */
+  const [ghost, setGhost] = useState<CSSProperties | null>(null);
+  const dragging = ghost !== null;
+
+  const stop = useCallback(() => {
+    press.current = null;
+    setGhost(null);
+    set({ dropAt: null });
+  }, [set]);
+
+  useEffect(() => {
+    if (!dragging) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Nothing else on the board takes keys meanwhile.
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") stop();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [dragging, stop]);
+
+  const handlers = {
+    onPointerDown: (e: PointerEvent<HTMLElement>) => {
+      dragged.current = false;
+      if (e.button !== 0) return;
+      const el = e.currentTarget;
+      const box = el.getBoundingClientRect();
+      press.current = { x: e.clientX, y: e.clientY, left: box.left, top: box.top, width: el.offsetWidth, scale: box.width / el.offsetWidth };
+      el.setPointerCapture(e.pointerId);
+    },
+    onPointerMove: (e: PointerEvent<HTMLElement>) => {
+      const from = press.current;
+      if (!from) return;
+      const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
+      if (!dragged.current && Math.hypot(dx, dy) < DRAG_FROM) return;
+      dragged.current = true;
+      setGhost({ left: from.left + dx, top: from.top + dy, width: from.width, transform: `scale(${from.scale})` });
+      set({ dropAt: placeAt(e.clientX, e.clientY, task) });
+    },
+    onPointerUp: (e: PointerEvent<HTMLElement>) => {
+      // Looked up again: the board may have been scrolled under a pointer that stood still.
+      const to = press.current && dragged.current ? placeAt(e.clientX, e.clientY, task) : null;
+      stop();
+      if (to) void moveTask(task.id, to);
+    },
+    onPointerCancel: stop,
+  };
+  /** Whether a click is only the end of a drag. One from the keyboard never is. */
+  const endsDrag = (e: { detail: number }) => dragged.current && e.detail > 0;
+  return { ghost, handlers, endsDrag };
+}
+
+const taskCard = "flex items-start gap-2 rounded-lg border bg-bg px-3 py-2.5 text-left";
+
+/** A task that was created and that nothing has worked on. Clicking it opens it, dragging it moves it to another group. */
 function NewTask({ task }: { task: Task }) {
   const edit = useStore((s) => s.edit);
+  const { ghost, handlers, endsDrag } = useTaskDrag(task);
   return (
-    <button
-      type="button"
-      data-card
-      onClick={() => edit({ type: "task", id: task.id })}
-      className="flex w-full items-start gap-2 rounded-lg border border-border bg-bg px-3 py-2.5 text-left transition-colors hover:border-border-strong"
-    >
+    <>
+      <button
+        type="button"
+        data-card
+        {...handlers}
+        onClick={(e) => endsDrag(e) || edit({ type: "task", id: task.id })}
+        className={cn(taskCard, "w-full border-border transition-colors hover:border-border-strong", ghost && "opacity-40")}
+      >
+        <TaskText task={task} />
+      </button>
+      {ghost &&
+        createPortal(
+          <div aria-hidden className={cn(taskCard, "pointer-events-none fixed z-50 origin-top-left border-accent shadow-lg shadow-black/30")} style={ghost}>
+            <TaskText task={task} />
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function TaskText({ task }: { task: Task }) {
+  return (
+    <>
       <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] leading-[18px] font-medium break-words text-fg">{task.title}</span>
         {task.notes && <Markdown text={task.notes} className="mt-1 line-clamp-3 text-[12px] leading-[17px] text-fg-subtle" />}
       </span>
-    </button>
+    </>
   );
 }
 
@@ -396,7 +515,7 @@ function Lane({ area }: { area: Area }) {
   const queued = mine.filter((t) => t.status === "queued").length;
 
   return (
-    <div id={`area-${area.id}`} className="flex w-[280px] shrink-0 flex-col gap-2.5">
+    <Column id={`area-${area.id}`} spaceId={area.spaceId} areaId={area.id}>
       <button
         type="button"
         data-card
@@ -439,6 +558,6 @@ function Lane({ area }: { area: Area }) {
         </button>
       )}
       <AddButton label="Add task" onClick={() => edit({ type: "task", spaceId: area.spaceId, areaId: area.id })} />
-    </div>
+    </Column>
   );
 }

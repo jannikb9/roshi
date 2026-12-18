@@ -12,6 +12,12 @@ export const hasAgents = !isTauri;
 /** How many tasks agents work on at once. */
 export const MAX_RUNNING = 2;
 
+/** Where a task can be put: a group, or with `null` the problem space's tasks in no group. */
+export interface Place {
+  spaceId: string;
+  areaId: string | null;
+}
+
 interface State {
   spaces: Space[];
   areas: Area[];
@@ -33,6 +39,10 @@ interface State {
   logOpen: boolean;
   shortcutsOpen: boolean;
   editing: Editing | null;
+  /** Where the task being dragged would go if it were dropped now. */
+  dropAt: Place | null;
+  /** Why a dragged task went back to where it was. */
+  moveError: string | null;
   /** Why the board couldn't be read. */
   loadError: string | null;
   /** Problem spaces hidden from the sidebar, by id, until the Sections menu shows them again. */
@@ -60,24 +70,17 @@ interface State {
   saveArea: (id: string | null, spaceId: string, name: string, taskIds: string[]) => Promise<void>;
   deleteArea: (id: string) => Promise<void>;
   saveTask: (id: string | null, spaceId: string, areaId: string | null, title: string, notes: string) => Promise<void>;
+  /** Shows the task there at once, and puts it back if that can't be saved. */
+  moveTask: (id: string, to: Place) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused">>) => void;
+  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused" | "dropAt" | "moveError">>) => void;
 }
 
 /** The tasks of a problem space that can be put in groups. The sample's others stay where they are, as what they found is in their group. */
 export const groupableTasks = (tasks: Task[], spaceId: string): Task[] => tasks.filter((t) => t.spaceId === spaceId && t.status === "new");
-
-/** Groups are offered once there are enough tasks to sort: fewer are quicker read as they are. */
-export const canGroup = (tasks: Task[], spaceId: string): boolean => groupableTasks(tasks, spaceId).length > 2;
-
-/** Where "Group tasks" would group them: in the problem space in focus, or with none in focus the first that has enough. */
-export function spaceToGroup(s: Pick<State, "spaces" | "tasks" | "focus" | "items" | "areas">): string | undefined {
-  const inFocus = focusedSpace(s);
-  return s.spaces.find((space) => (!inFocus || space.id === inFocus) && canGroup(s.tasks, space.id))?.id;
-}
 
 let logId = 0;
 let itemId = mock.items.length;
@@ -162,6 +165,8 @@ export const useStore = create<State>((set, get) => ({
   logOpen: false,
   shortcutsOpen: false,
   editing: null,
+  dropAt: null,
+  moveError: null,
   loadError: null,
   hiddenSections: {},
 
@@ -354,6 +359,18 @@ export const useStore = create<State>((set, get) => ({
     // The space may have grown out of view.
     const { focus } = get();
     if (focus.type === "space" && focus.id === spaceId) get().focusSpace(spaceId);
+  },
+  moveTask: async (id, to) => {
+    const task = get().tasks.find((t) => t.id === id)!;
+    const put = ({ spaceId, areaId }: Place) => set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? { ...t, spaceId, areaId } : t)) }));
+    put(to);
+    set({ moveError: null });
+    try {
+      await api.saveTask(id, to.spaceId, to.areaId, task.title, task.notes ?? "");
+    } catch (e) {
+      put(task);
+      set({ moveError: `“${task.title}” wasn't moved: ${e}` });
+    }
   },
   deleteTask: async (id) => {
     await api.deleteTask(id);

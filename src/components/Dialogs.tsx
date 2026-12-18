@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn, plural } from "../lib/utils";
-import { canGroup, groupableTasks, hasAgents, useStore } from "../store";
+import { groupableTasks, hasAgents, useStore } from "../store";
 import type { Space } from "../types";
 import { Button, CheckBox, Kbd } from "./ui";
 
@@ -24,7 +24,7 @@ const create: [string, [string[], string][]] = [
   "Create",
   [
     [["T"], "New task"],
-    [["G"], "Group tasks, once there are three"],
+    [["G"], "New group"],
     [["S"], "New problem space"],
   ],
 ];
@@ -97,7 +97,7 @@ export function EditDialog() {
   const editing = useStore((s) => s.editing);
   const edit = useStore((s) => s.edit);
   const names = { space: "problem space", area: "group", task: "task" };
-  const title = editing && (editing.type === "area" && !editing.id ? "Group tasks" : `${editing.id ? "Edit" : "New"} ${names[editing.type]}`);
+  const title = editing && `${editing.id ? "Edit" : "New"} ${names[editing.type]}`;
   return (
     <Sheet open={editing !== null} onClose={() => edit(null)} title={title ?? ""} className="w-[520px]">
       {editing?.type === "space" && <SpaceForm id={editing.id} />}
@@ -172,16 +172,13 @@ function EditForm({
   );
 }
 
-const markdownHint = "Markdown works: - lists, **bold**, `code` and ``` blocks";
-
-function Field({ label, optional, hint, children }: { label: string; optional?: boolean; hint?: string; children: ReactNode }) {
+function Field({ label, optional, children }: { label: string; optional?: boolean; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5">
       <span className="font-medium text-fg-muted">
         {label} {optional && <span className="font-normal text-fg-faint">optional</span>}
       </span>
       {children}
-      {hint && <span className="text-[11px] text-fg-faint">{hint}</span>}
     </label>
   );
 }
@@ -204,7 +201,7 @@ function SpaceForm({ id }: { id?: string }) {
       <Field label="Name">
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Checkout" className={field} />
       </Field>
-      <Field label="What do you want to understand?" optional hint={markdownHint}>
+      <Field label="What do you want to understand?" optional>
         <textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={4} placeholder="Why do shoppers leave with a full cart?" className={textArea} />
       </Field>
     </EditForm>
@@ -225,20 +222,22 @@ function SpaceSelect({ spaces, value, onChange }: { spaces: Space[]; value: stri
   );
 }
 
-/** Names a group and ticks the tasks in it. It stays in its problem space once it's created. */
+/**
+ * Names a group and ticks the tasks in it, out of those in no other group: tasks go from one group
+ * to another by being dragged. It stays in its problem space once it's created.
+ */
 function AreaForm({ id, spaceId: given }: { id?: string; spaceId?: string }) {
   const s = useStore();
   const group = s.areas.find((a) => a.id === id);
   const [name, setName] = useState(group?.name ?? "");
   const [spaceId, setSpaceId] = useState(group?.spaceId ?? given ?? s.spaces[0].id);
-  const tasks = groupableTasks(s.tasks, spaceId);
+  const tasks = groupableTasks(s.tasks, spaceId).filter((t) => !t.areaId || t.areaId === id);
   const [chosen, setChosen] = useState(() => (group ? tasks.filter((t) => t.areaId === group.id).map((t) => t.id) : []));
-  const spaces = s.spaces.filter((space) => canGroup(s.tasks, space.id));
   const toggle = (task: string) => setChosen((now) => (now.includes(task) ? now.filter((t) => t !== task) : [...now, task]));
   return (
     <EditForm
       saveLabel={group ? "Save" : "Create group"}
-      ready={!!name.trim() && (!!group || chosen.length > 0)}
+      ready={!!name.trim()}
       onSave={() => s.saveArea(id ?? null, spaceId, name.trim(), chosen)}
       onDelete={group && (() => s.deleteArea(group.id))}
       deleteWarning={s.tasks.some((t) => t.areaId === id) ? "Its tasks stay in the problem space, in no group." : undefined}
@@ -246,28 +245,26 @@ function AreaForm({ id, spaceId: given }: { id?: string; spaceId?: string }) {
       <Field label="Group name">
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Session recordings" className={field} />
       </Field>
-      {!group && spaces.length > 1 && <SpaceSelect spaces={spaces} value={spaceId} onChange={(next) => (setSpaceId(next), setChosen([]))} />}
+      {!group && s.spaces.length > 1 && <SpaceSelect spaces={s.spaces} value={spaceId} onChange={(next) => (setSpaceId(next), setChosen([]))} />}
       {tasks.length > 0 && (
         <div role="group" aria-label="Tasks in it" className="flex flex-col gap-1.5">
-          <span className="font-medium text-fg-muted">Tasks in it</span>
+          <span className="font-medium text-fg-muted">
+            Tasks in it <span className="font-normal text-fg-faint">optional</span>
+          </span>
           <div className="max-h-[40vh] overflow-y-auto rounded-md border border-border bg-bg-inset p-1">
-            {tasks.map((task) => {
-              const other = task.areaId !== id && s.areas.find((a) => a.id === task.areaId);
-              return (
-                <button
-                  key={task.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={chosen.includes(task.id)}
-                  onClick={() => toggle(task.id)}
-                  className="flex min-h-7 w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] text-fg-muted hover:bg-bg-hover hover:text-fg"
-                >
-                  <CheckBox checked={chosen.includes(task.id)} />
-                  <span className="min-w-0 flex-1 break-words">{task.title}</span>
-                  {other && <span className="max-w-32 shrink-0 truncate text-[11px] text-fg-faint">in {other.name}</span>}
-                </button>
-              );
-            })}
+            {tasks.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                role="checkbox"
+                aria-checked={chosen.includes(task.id)}
+                onClick={() => toggle(task.id)}
+                className="flex min-h-7 w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] text-fg-muted hover:bg-bg-hover hover:text-fg"
+              >
+                <CheckBox checked={chosen.includes(task.id)} />
+                <span className="min-w-0 flex-1 break-words">{task.title}</span>
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -294,7 +291,7 @@ function TaskForm({ id, spaceId: givenSpace, areaId: givenArea }: { id?: string;
       <Field label="Task">
         <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Watch 20 sessions that end at payment" className={field} />
       </Field>
-      <Field label="Details" optional hint={markdownHint}>
+      <Field label="Details" optional>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} className={textArea} />
       </Field>
       <div className={cn("grid gap-3", groups.length > 0 && "grid-cols-2")}>

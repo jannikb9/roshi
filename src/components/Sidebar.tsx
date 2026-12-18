@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { CircleCheck, CircleDashed, CirclePause, Clock, Layers, ListPlus, LoaderCircle, Pencil, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { focusedSpace, hasAgents, MAX_RUNNING, spaceToGroup, useStore } from "../store";
+import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
 import { isTauri } from "../lib/api";
 import type { Editing, Space, Task } from "../types";
 import { Section } from "./Section";
@@ -77,17 +77,16 @@ export function Sidebar() {
   );
 }
 
-/** The + menu: a task or a problem space, and a group once there are tasks to put in one. */
+/** The + menu: a task, a group or a problem space. */
 function CreateMenu() {
   const edit = useStore((s) => s.edit);
   const spaceId = useStore(focusedSpace) ?? undefined;
-  const groupIn = useStore(spaceToGroup);
   const [open, setOpen] = useState(false);
   const entries: [string, string, typeof Plus, Editing][] = [
     ["New task", "T", ListPlus, { type: "task", spaceId }],
+    ["New group", "G", Layers, { type: "area", spaceId }],
     ["New problem space", "S", Scan, { type: "space" }],
   ];
-  if (groupIn) entries.splice(1, 0, ["Group tasks", "G", Layers, { type: "area", spaceId: groupIn }]);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Tooltip label="Create">
