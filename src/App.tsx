@@ -6,7 +6,7 @@ import { EditDialog, ShortcutsDialog } from "./components/Dialogs";
 import { Inspector } from "./components/Inspector";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
-import { focusedSpace, hasAgents, useStore } from "./store";
+import { focusedSpace, hasAgents, spaceToGroup, useStore } from "./store";
 
 /** How often the sample agents make progress. */
 const TICK_MS = 2000;
@@ -76,7 +76,10 @@ function useShortcuts() {
         r: () => s.set({ showResolved: !s.showResolved }),
         l: () => hasAgents && s.set({ logOpen: !s.logOpen }),
         t: () => s.edit({ type: "task", spaceId: focusedSpace(s) ?? undefined }),
-        g: () => s.edit({ type: "area", spaceId: focusedSpace(s) ?? undefined }),
+        g: () => {
+          const spaceId = spaceToGroup(s);
+          if (spaceId) s.edit({ type: "area", spaceId });
+        },
         s: () => s.edit({ type: "space" }),
         "?": () => s.set({ shortcutsOpen: true }),
       };

@@ -53,8 +53,9 @@ export const api = {
   /** Deletes its groups and tasks too. */
   deleteSpace: async (id: string): Promise<void> => (isTauri ? invoke("delete_space", { id: num(id) }) : undefined),
 
-  saveArea: async (id: string | null, spaceId: string, name: string): Promise<Area> =>
-    isTauri ? toArea(await invoke("save_group", { id: num(id), spaceId: num(spaceId), name })) : { id: mockId(id), spaceId, name },
+  /** Afterwards the group holds exactly these tasks. */
+  saveArea: async (id: string | null, spaceId: string, name: string, taskIds: string[]): Promise<Area> =>
+    isTauri ? toArea(await invoke("save_group", { id: num(id), spaceId: num(spaceId), name, taskIds: taskIds.map(Number) })) : { id: mockId(id), spaceId, name },
 
   /** Its tasks stay in the problem space, in no group. */
   deleteArea: async (id: string): Promise<void> => (isTauri ? invoke("delete_group", { id: num(id) }) : undefined),

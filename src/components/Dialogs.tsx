@@ -2,8 +2,9 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn, plural } from "../lib/utils";
-import { hasAgents, useStore } from "../store";
-import { Button, Kbd } from "./ui";
+import { canGroup, groupableTasks, hasAgents, useStore } from "../store";
+import type { Space } from "../types";
+import { Button, CheckBox, Kbd } from "./ui";
 
 function Sheet({ open, onClose, title, children, className }: { open: boolean; onClose: () => void; title: string; children: ReactNode; className?: string }) {
   return (
@@ -23,7 +24,7 @@ const create: [string, [string[], string][]] = [
   "Create",
   [
     [["T"], "New task"],
-    [["G"], "New group"],
+    [["G"], "Group tasks, once there are three"],
     [["S"], "New problem space"],
   ],
 ];
@@ -96,8 +97,9 @@ export function EditDialog() {
   const editing = useStore((s) => s.editing);
   const edit = useStore((s) => s.edit);
   const names = { space: "problem space", area: "group", task: "task" };
+  const title = editing && (editing.type === "area" && !editing.id ? "Group tasks" : `${editing.id ? "Edit" : "New"} ${names[editing.type]}`);
   return (
-    <Sheet open={editing !== null} onClose={() => edit(null)} title={editing ? `${editing.id ? "Edit" : "New"} ${names[editing.type]}` : ""} className="w-[520px]">
+    <Sheet open={editing !== null} onClose={() => edit(null)} title={title ?? ""} className="w-[520px]">
       {editing?.type === "space" && <SpaceForm id={editing.id} />}
       {editing?.type === "area" && <AreaForm {...editing} />}
       {editing?.type === "task" && <TaskForm {...editing} />}
@@ -209,8 +211,7 @@ function SpaceForm({ id }: { id?: string }) {
   );
 }
 
-function SpaceSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  const spaces = useStore((s) => s.spaces);
+function SpaceSelect({ spaces, value, onChange }: { spaces: Space[]; value: string; onChange: (id: string) => void }) {
   return (
     <Field label="Problem space">
       <select value={value} onChange={(e) => onChange(e.target.value)} className={field}>
@@ -224,24 +225,52 @@ function SpaceSelect({ value, onChange }: { value: string; onChange: (id: string
   );
 }
 
-/** A group stays in its problem space once it's created. */
+/** Names a group and ticks the tasks in it. It stays in its problem space once it's created. */
 function AreaForm({ id, spaceId: given }: { id?: string; spaceId?: string }) {
   const s = useStore();
   const group = s.areas.find((a) => a.id === id);
   const [name, setName] = useState(group?.name ?? "");
   const [spaceId, setSpaceId] = useState(group?.spaceId ?? given ?? s.spaces[0].id);
+  const tasks = groupableTasks(s.tasks, spaceId);
+  const [chosen, setChosen] = useState(() => (group ? tasks.filter((t) => t.areaId === group.id).map((t) => t.id) : []));
+  const spaces = s.spaces.filter((space) => canGroup(s.tasks, space.id));
+  const toggle = (task: string) => setChosen((now) => (now.includes(task) ? now.filter((t) => t !== task) : [...now, task]));
   return (
     <EditForm
       saveLabel={group ? "Save" : "Create group"}
-      ready={!!name.trim()}
-      onSave={() => s.saveArea(id ?? null, spaceId, name.trim())}
+      ready={!!name.trim() && (!!group || chosen.length > 0)}
+      onSave={() => s.saveArea(id ?? null, spaceId, name.trim(), chosen)}
       onDelete={group && (() => s.deleteArea(group.id))}
       deleteWarning={s.tasks.some((t) => t.areaId === id) ? "Its tasks stay in the problem space, in no group." : undefined}
     >
-      <Field label="Name">
+      <Field label="Group name">
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Session recordings" className={field} />
       </Field>
-      {!group && <SpaceSelect value={spaceId} onChange={setSpaceId} />}
+      {!group && spaces.length > 1 && <SpaceSelect spaces={spaces} value={spaceId} onChange={(next) => (setSpaceId(next), setChosen([]))} />}
+      {tasks.length > 0 && (
+        <div role="group" aria-label="Tasks in it" className="flex flex-col gap-1.5">
+          <span className="font-medium text-fg-muted">Tasks in it</span>
+          <div className="max-h-[40vh] overflow-y-auto rounded-md border border-border bg-bg-inset p-1">
+            {tasks.map((task) => {
+              const other = task.areaId !== id && s.areas.find((a) => a.id === task.areaId);
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={chosen.includes(task.id)}
+                  onClick={() => toggle(task.id)}
+                  className="flex min-h-7 w-full items-center gap-2 rounded px-1.5 py-1 text-left text-[13px] text-fg-muted hover:bg-bg-hover hover:text-fg"
+                >
+                  <CheckBox checked={chosen.includes(task.id)} />
+                  <span className="min-w-0 flex-1 break-words">{task.title}</span>
+                  {other && <span className="max-w-32 shrink-0 truncate text-[11px] text-fg-faint">in {other.name}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </EditForm>
   );
 }
@@ -268,18 +297,20 @@ function TaskForm({ id, spaceId: givenSpace, areaId: givenArea }: { id?: string;
       <Field label="Details" optional hint={markdownHint}>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} className={textArea} />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <SpaceSelect value={spaceId} onChange={(next) => (setSpaceId(next), setAreaId(""))} />
-        <Field label="Group">
-          <select value={areaId} onChange={(e) => setAreaId(e.target.value)} className={field}>
-            <option value="">No group</option>
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+      <div className={cn("grid gap-3", groups.length > 0 && "grid-cols-2")}>
+        <SpaceSelect spaces={s.spaces} value={spaceId} onChange={(next) => (setSpaceId(next), setAreaId(""))} />
+        {groups.length > 0 && (
+          <Field label="Group">
+            <select value={areaId} onChange={(e) => setAreaId(e.target.value)} className={field}>
+              <option value="">No group</option>
+              {groups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
       </div>
     </EditForm>
   );

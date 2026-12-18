@@ -163,18 +163,31 @@ impl Store {
         sql(saved.optional())?.ok_or_else(|| "That problem space is gone".into())
     }
 
-    /// Creates a group in `space_id`, or renames the one with `id` (which stays in its space).
-    pub fn save_group(&self, id: Option<i64>, space_id: i64, name: &str) -> Result<Group> {
+    /// Creates a group in `space_id`, or changes the one with `id` (which stays in its space).
+    /// Afterwards it holds exactly `task_ids`: they leave the groups they were in, and tasks that
+    /// aren't among them are in no group.
+    pub fn save_group(&self, id: Option<i64>, space_id: i64, name: &str, task_ids: &[i64]) -> Result<Group> {
         let name = required(name, "The name")?;
+        // Dropped without a commit, it undoes everything.
+        let tx = sql(self.conn.unchecked_transaction())?;
         let saved = match id {
-            Some(id) => self.conn.query_row("UPDATE task_groups SET name = ?2 WHERE id = ?1 RETURNING *", params![id, name], group_from_row),
-            None => self.conn.query_row(
+            Some(id) => tx.query_row("UPDATE task_groups SET name = ?2 WHERE id = ?1 RETURNING *", params![id, name], group_from_row),
+            None => tx.query_row(
                 "INSERT INTO task_groups (space_id, name, created_at) VALUES (?1, ?2, ?3) RETURNING *",
                 params![space_id, name, now_ms()],
                 group_from_row,
             ),
         };
-        sql(saved.optional())?.ok_or_else(|| "That group is gone".into())
+        let group = sql(saved.optional())?.ok_or("That group is gone")?;
+        sql(tx.execute("UPDATE tasks SET group_id = NULL WHERE group_id = ?1", [group.id]))?;
+        for task in task_ids {
+            let moved = sql(tx.execute("UPDATE tasks SET group_id = ?1 WHERE id = ?2 AND space_id = ?3", [group.id, *task, group.space_id]))?;
+            if moved == 0 {
+                return Err("One of those tasks isn't in this problem space anymore".into());
+            }
+        }
+        sql(tx.commit())?;
+        Ok(group)
     }
 
     /// Creates a task, or changes or moves the one with `id`.
@@ -241,8 +254,8 @@ pub async fn delete_space(id: i64) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn save_group(id: Option<i64>, space_id: i64, name: String) -> Result<Group> {
-    with_store(move |s| s.save_group(id, space_id, &name)).await
+pub async fn save_group(id: Option<i64>, space_id: i64, name: String, task_ids: Vec<i64>) -> Result<Group> {
+    with_store(move |s| s.save_group(id, space_id, &name, &task_ids)).await
 }
 
 #[tauri::command]
@@ -276,13 +289,13 @@ mod tests {
         let (dir, store) = fixture("keeps");
         let space = store.save_space(None, " Checkout ", "Why do people leave?").unwrap();
         assert_eq!(space.name, "Checkout");
-        let group = store.save_group(None, space.id, "Sessions").unwrap();
+        let group = store.save_group(None, space.id, "Sessions", &[]).unwrap();
         let task = store.save_task(None, space.id, None, "Watch 20 sessions", "").unwrap();
         // Written down first, grouped later.
         assert_eq!(task.group_id, None);
         store.save_task(Some(task.id), space.id, Some(group.id), "Watch 30 sessions", "First orders only").unwrap();
         store.save_space(Some(space.id), "Payment", "").unwrap();
-        store.save_group(Some(group.id), space.id, "Recordings").unwrap();
+        store.save_group(Some(group.id), space.id, "Recordings", &[task.id]).unwrap();
         drop(store);
 
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
@@ -298,12 +311,35 @@ mod tests {
         let (dir, store) = fixture("refuses");
         assert!(store.save_space(None, "  ", "").is_err());
         let (a, b) = (store.save_space(None, "A", "").unwrap(), store.save_space(None, "B", "").unwrap());
-        let group = store.save_group(None, b.id, "In B").unwrap();
+        let group = store.save_group(None, b.id, "In B", &[]).unwrap();
         assert!(store.save_task(None, a.id, Some(group.id), "x", "").is_err());
         assert!(store.save_task(None, a.id, None, " ", "").is_err());
-        assert!(store.save_group(None, 999, "Nowhere").is_err());
+        assert!(store.save_group(None, 999, "Nowhere", &[]).is_err());
         assert!(store.save_task(Some(999), a.id, None, "Gone", "").is_err());
         assert!(store.board().unwrap().tasks.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_group_holds_the_tasks_it_is_saved_with() {
+        let (dir, store) = fixture("groups");
+        let (space, other) = (store.save_space(None, "A", "").unwrap(), store.save_space(None, "B", "").unwrap());
+        let task = |space_id, title| store.save_task(None, space_id, None, title, "").unwrap().id;
+        let (one, two, three, elsewhere) = (task(space.id, "1"), task(space.id, "2"), task(space.id, "3"), task(other.id, "4"));
+        let groups = || store.board().unwrap().tasks.iter().map(|t| t.group_id).collect::<Vec<_>>();
+
+        let first = store.save_group(None, space.id, "First", &[one, two]).unwrap().id;
+        assert_eq!(groups(), [Some(first), Some(first), None, None]);
+        // Tasks move over from another group, and leave one they're no longer among.
+        let second = store.save_group(None, space.id, "Second", &[two, three]).unwrap().id;
+        assert_eq!(groups(), [Some(first), Some(second), Some(second), None]);
+        store.save_group(Some(second), space.id, "Second", &[three]).unwrap();
+        assert_eq!(groups(), [Some(first), None, Some(second), None]);
+
+        // All or nothing: no group without its tasks.
+        assert!(store.save_group(None, space.id, "Third", &[one, elsewhere]).is_err());
+        assert_eq!(groups(), [Some(first), None, Some(second), None]);
+        assert_eq!(store.board().unwrap().groups.len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -312,7 +348,7 @@ mod tests {
         let (dir, store) = fixture("deletes");
         let space = store.save_space(None, "A", "").unwrap();
         let other = store.save_space(None, "B", "").unwrap();
-        let group = store.save_group(None, space.id, "G").unwrap();
+        let group = store.save_group(None, space.id, "G", &[]).unwrap();
         store.save_task(None, space.id, Some(group.id), "One", "").unwrap();
         let kept = store.save_task(None, other.id, None, "Two", "").unwrap();
         store.delete_group(group.id).unwrap();

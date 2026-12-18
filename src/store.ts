@@ -56,7 +56,8 @@ interface State {
   /** These save first and then show it; they reject with why when it can't be saved. */
   saveSpace: (id: string | null, name: string, question: string) => Promise<void>;
   deleteSpace: (id: string) => Promise<void>;
-  saveArea: (id: string | null, spaceId: string, name: string) => Promise<void>;
+  /** The group holds exactly these of the tasks that can be grouped. */
+  saveArea: (id: string | null, spaceId: string, name: string, taskIds: string[]) => Promise<void>;
   deleteArea: (id: string) => Promise<void>;
   saveTask: (id: string | null, spaceId: string, areaId: string | null, title: string, notes: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
@@ -64,6 +65,18 @@ interface State {
   toggleSection: (id: string) => void;
   showAllSections: () => void;
   set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused">>) => void;
+}
+
+/** The tasks of a problem space that can be put in groups. The sample's others stay where they are, as what they found is in their group. */
+export const groupableTasks = (tasks: Task[], spaceId: string): Task[] => tasks.filter((t) => t.spaceId === spaceId && t.status === "new");
+
+/** Groups are offered once there are enough tasks to sort: fewer are quicker read as they are. */
+export const canGroup = (tasks: Task[], spaceId: string): boolean => groupableTasks(tasks, spaceId).length > 2;
+
+/** Where "Group tasks" would group them: in the problem space in focus, or with none in focus the first that has enough. */
+export function spaceToGroup(s: Pick<State, "spaces" | "tasks" | "focus" | "items" | "areas">): string | undefined {
+  const inFocus = focusedSpace(s);
+  return s.spaces.find((space) => (!inFocus || space.id === inFocus) && canGroup(s.tasks, space.id))?.id;
 }
 
 let logId = 0;
@@ -313,9 +326,16 @@ export const useStore = create<State>((set, get) => ({
     }));
     if (inFocus) get().focusBoard();
   },
-  saveArea: async (id, spaceId, name) => {
-    const area = await api.saveArea(id, spaceId, name);
-    set((s) => ({ areas: upsert(s.areas, area) }));
+  saveArea: async (id, spaceId, name, taskIds) => {
+    const area = await api.saveArea(id, spaceId, name, taskIds);
+    const before = groupableTasks(get().tasks, spaceId);
+    set((s) => ({
+      areas: upsert(s.areas, area),
+      tasks: s.tasks.map((t) => {
+        if (!before.includes(t)) return t;
+        return taskIds.includes(t.id) ? { ...t, areaId: area.id } : t.areaId === area.id ? { ...t, areaId: null } : t;
+      }),
+    }));
     if (!id) get().focusSpace(spaceId);
   },
   deleteArea: async (id) => {

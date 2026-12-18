@@ -1,7 +1,7 @@
-import { ChevronRight, CircleDashed, CirclePause, Clock, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
+import { ChevronRight, CircleDashed, CirclePause, Clock, Layers, LoaderCircle, Maximize, Minus, Plus, type LucideIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { cn, plural } from "../lib/utils";
-import { focusedSpace, laneItems, useStore } from "../store";
+import { canGroup, focusedSpace, laneItems, useStore } from "../store";
 import type { Area, Space, Task } from "../types";
 import { Card } from "./Card";
 import { firstLine, Markdown } from "./Markdown";
@@ -279,17 +279,16 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
         {lanes.map((area) => (
           <Lane key={area.id} area={area} />
         ))}
-        {ungrouped.length > 0 && (
-          <div className="flex w-[280px] shrink-0 flex-col gap-2.5">
-            <div className="flex h-5 items-center text-[11px] font-semibold tracking-wide text-fg-faint uppercase">No group</div>
-            {ungrouped.map((task) => (
-              <NewTask key={task.id} task={task} />
-            ))}
+        {/* Tasks in no group. Until there are groups these are simply the tasks. */}
+        <div className={cn("flex shrink-0 flex-col gap-2.5", (ungrouped.length > 0 || !lanes.length) && "w-[280px]")}>
+          {ungrouped.length > 0 && lanes.length > 0 && <div className="flex h-5 items-center text-[11px] font-semibold tracking-wide text-fg-faint uppercase">No group</div>}
+          {ungrouped.map((task) => (
+            <NewTask key={task.id} task={task} />
+          ))}
+          <div className="flex flex-col items-start gap-1">
+            <AddButton label="New task" onClick={() => edit({ type: "task", spaceId: space.id })} />
+            {canGroup(tasks, space.id) && <AddButton icon={Layers} label="Group tasks" onClick={() => edit({ type: "area", spaceId: space.id })} />}
           </div>
-        )}
-        <div className={cn("flex shrink-0 flex-col items-start gap-1", !lanes.length && !ungrouped.length && "w-[280px]")}>
-          <AddButton label="New group" onClick={() => edit({ type: "area", spaceId: space.id })} />
-          <AddButton label="New task" onClick={() => edit({ type: "task", spaceId: space.id })} />
         </div>
       </div>
     </section>
@@ -352,10 +351,10 @@ function Description({ space }: { space: Space }) {
   );
 }
 
-function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+function AddButton({ label, icon: Icon = Plus, onClick }: { label: string; icon?: LucideIcon; onClick: () => void }) {
   return (
     <button type="button" data-card onClick={onClick} className="flex h-6 items-center gap-1.5 rounded-md px-1.5 text-[12px] whitespace-nowrap text-fg-faint hover:bg-bg-hover hover:text-fg">
-      <Plus className="size-3.5" />
+      <Icon className="size-3.5" />
       {label}
     </button>
   );
