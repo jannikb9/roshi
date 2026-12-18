@@ -268,8 +268,8 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
         className="absolute bottom-full left-0 mb-2 flex origin-bottom-left items-baseline gap-2 rounded-md px-1 whitespace-nowrap hover:bg-bg-hover"
         style={{ transform: "scale(max(1, calc(0.8 / var(--k))))" }}
       >
-        <span className="tabular text-[11px] font-medium text-fg-faint">{index + 1}</span>
-        <span className={cn("text-[14px] font-semibold", focused ? "text-accent" : "text-fg")}>{space.name}</span>
+        <span className="tabular text-[12px] font-medium text-fg-faint">{index + 1}</span>
+        <span className={cn("text-[16px] font-semibold", focused ? "text-accent" : "text-fg")}>{space.name}</span>
         <span className="text-[12px] text-fg-subtle">
           {open.length === 0 ? plural(tasks.filter((t) => t.spaceId === space.id).length, "task") : `${plural(problems, "problem")} · ${plural(open.length - problems, "finding")}`}
         </span>
