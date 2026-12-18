@@ -1,9 +1,10 @@
-import { CircleDashed, CirclePause, Clock, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
+import { ChevronRight, CircleDashed, CirclePause, Clock, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { cn, plural } from "../lib/utils";
 import { focusedSpace, laneItems, useStore } from "../store";
 import type { Area, Space, Task } from "../types";
 import { Card } from "./Card";
+import { firstLine, Markdown } from "./Markdown";
 import { Button, IconButton, RunnerIcon, runnerName, SourceIcon } from "./ui";
 
 /** The board's position: where the world's origin is in the viewport, and its scale. */
@@ -273,13 +274,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
           {open.length === 0 ? plural(tasks.filter((t) => t.spaceId === space.id).length, "task") : `${plural(problems, "problem")} · ${plural(open.length - problems, "finding")}`}
         </span>
       </button>
-      <div className="flex items-center gap-3 border-b border-border-subtle py-2 pr-3 pl-5 text-[12px] text-fg-subtle">
-        {/* Takes no part in how wide the section is: long questions wrap over its lanes. */}
-        <p className="my-1 line-clamp-4 w-0 min-w-0 flex-1 whitespace-pre-line">{space.question}</p>
-        <button type="button" data-card onClick={() => edit({ type: "space", id: space.id })} className="shrink-0 rounded px-1.5 py-1 text-fg-faint hover:bg-bg-hover hover:text-fg">
-          Edit
-        </button>
-      </div>
+      <Description space={space} />
       <div className="flex items-start gap-5 p-5">
         {lanes.map((area) => (
           <Lane key={area.id} area={area} />
@@ -300,6 +295,62 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
     </section>
   );
 });
+
+/**
+ * What a problem space is about, as its first line until it's opened. One that fits on that line
+ * has nothing to open.
+ */
+function Description({ space }: { space: Space }) {
+  const edit = useStore((s) => s.edit);
+  const [open, setOpen] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const text = space.question.trim();
+  const first = firstLine(text);
+  const expandable = clipped || text.includes("\n");
+  const expanded = open && expandable;
+
+  // Only the closed line can tell, and it's as wide as the lanes below make it.
+  const measure = useCallback((el: HTMLDivElement) => {
+    const observer = new ResizeObserver(() => setClipped(el.scrollWidth > el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Neither takes part in how wide the section is: long descriptions wrap over its lanes.
+  const preview = (
+    <div key={first} ref={measure} className="w-0 min-w-0 flex-1 truncate">
+      <Markdown text={first} className="[&_p]:inline" />
+    </div>
+  );
+  return (
+    <div className="border-b border-border-subtle text-[12px] text-fg-subtle">
+      <div className="flex items-center gap-2 py-2 pr-3 pl-5">
+        {expandable ? (
+          <button
+            type="button"
+            data-card
+            aria-expanded={expanded}
+            onClick={() => setOpen(!expanded)}
+            className="-ml-1.5 flex min-w-0 flex-1 items-center gap-1 rounded py-1 pr-1.5 pl-0.5 text-left hover:bg-bg-hover hover:text-fg-muted"
+          >
+            <ChevronRight className={cn("size-3.5 shrink-0 text-fg-faint transition-transform", expanded && "rotate-90")} />
+            {expanded ? "Description" : preview}
+          </button>
+        ) : (
+          preview
+        )}
+        <button type="button" data-card onClick={() => edit({ type: "space", id: space.id })} className="shrink-0 rounded px-1.5 py-1 text-fg-faint hover:bg-bg-hover hover:text-fg">
+          Edit
+        </button>
+      </div>
+      {expanded && (
+        <div data-card className="selectable flex px-5 pb-4">
+          <Markdown text={text} className="w-0 min-w-0 flex-1" />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
@@ -323,7 +374,7 @@ function NewTask({ task }: { task: Task }) {
       <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] leading-[18px] font-medium break-words text-fg">{task.title}</span>
-        {task.notes && <span className="mt-1 line-clamp-3 text-[12px] leading-[17px] break-words whitespace-pre-line text-fg-subtle">{task.notes}</span>}
+        {task.notes && <Markdown text={task.notes} className="mt-1 line-clamp-3 text-[12px] leading-[17px] text-fg-subtle" />}
       </span>
     </button>
   );

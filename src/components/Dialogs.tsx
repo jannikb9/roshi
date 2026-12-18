@@ -170,13 +170,16 @@ function EditForm({
   );
 }
 
-function Field({ label, optional, children }: { label: string; optional?: boolean; children: ReactNode }) {
+const markdownHint = "Markdown works: - lists, **bold**, `code` and ``` blocks";
+
+function Field({ label, optional, hint, children }: { label: string; optional?: boolean; hint?: string; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5">
       <span className="font-medium text-fg-muted">
         {label} {optional && <span className="font-normal text-fg-faint">optional</span>}
       </span>
       {children}
+      {hint && <span className="text-[11px] text-fg-faint">{hint}</span>}
     </label>
   );
 }
@@ -199,7 +202,7 @@ function SpaceForm({ id }: { id?: string }) {
       <Field label="Name">
         <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Checkout" className={field} />
       </Field>
-      <Field label="What do you want to understand?" optional>
+      <Field label="What do you want to understand?" optional hint={markdownHint}>
         <textarea value={question} onChange={(e) => setQuestion(e.target.value)} rows={4} placeholder="Why do shoppers leave with a full cart?" className={textArea} />
       </Field>
     </EditForm>
@@ -262,7 +265,7 @@ function TaskForm({ id, spaceId: givenSpace, areaId: givenArea }: { id?: string;
       <Field label="Task">
         <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Watch 20 sessions that end at payment" className={field} />
       </Field>
-      <Field label="Details" optional>
+      <Field label="Details" optional hint={markdownHint}>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} className={textArea} />
       </Field>
       <div className="grid grid-cols-2 gap-3">
