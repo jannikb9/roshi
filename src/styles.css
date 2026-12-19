@@ -62,6 +62,14 @@
   --warn-soft: rgb(210 153 34 / 0.15);
   --ok-soft: rgb(46 160 67 / 0.15);
   --bad-soft: rgb(248 81 73 / 0.12);
+
+  /* What problem spaces and groups can be colored (see looks.ts): Primer's accents, equally strong. */
+  --look-gray: #9198a1;
+  --look-blue: #4493f8;
+  --look-green: #3fb950;
+  --look-amber: #d29922;
+  --look-pink: #db61a2;
+  --look-purple: #ab7df8;
 }
 
 @media (prefers-color-scheme: light) {
@@ -117,6 +125,13 @@
     --warn-soft: #fff8c5;
     --ok-soft: #dafbe1;
     --bad-soft: #ffebe9;
+
+    --look-gray: #59636e;
+    --look-blue: #0969da;
+    --look-green: #1a7f37;
+    --look-amber: #9a6700;
+    --look-pink: #bf3989;
+    --look-purple: #8250df;
   }
 }
 
@@ -163,6 +178,45 @@
   --color-warn-soft: var(--warn-soft);
   --color-ok-soft: var(--ok-soft);
   --color-bad-soft: var(--bad-soft);
+  --color-look: var(--look);
+  --color-look-soft: var(--look-soft);
+  --color-look-wash: var(--look-wash);
+  --color-look-border: var(--look-border);
+  --color-look-focus: var(--look-focus);
+}
+
+/*
+ * `data-look` colors what's in it. Everything but the color itself is mixed from it here, so every
+ * color gets the same strength everywhere, next to any other.
+ */
+@layer base {
+  [data-look] {
+    --look-soft: color-mix(in srgb, var(--look) 15%, transparent);
+    --look-wash: color-mix(in srgb, var(--look) 5%, transparent);
+    --look-border: color-mix(in srgb, var(--look) 35%, var(--border));
+    --look-focus: var(--look);
+  }
+  [data-look="gray"] {
+    --look: var(--look-gray);
+    --look-wash: transparent;
+    --look-border: var(--border);
+    --look-focus: var(--accent);
+  }
+  [data-look="blue"] {
+    --look: var(--look-blue);
+  }
+  [data-look="green"] {
+    --look: var(--look-green);
+  }
+  [data-look="amber"] {
+    --look: var(--look-amber);
+  }
+  [data-look="pink"] {
+    --look: var(--look-pink);
+  }
+  [data-look="purple"] {
+    --look: var(--look-purple);
+  }
 }
 
 @layer base {

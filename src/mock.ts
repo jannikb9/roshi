@@ -2,26 +2,26 @@
  * Sample data for a plain browser: an invented online shop's board as it might look mid-week, and what the running and waiting
  * tasks will report as they go (see `tick` in store.ts). Nothing here is measured.
  */
-import type { Area, Emit, Evidence, Item, Source, Space, Task } from "./types";
+import type { Area, Emit, Evidence, Item, Space, Task } from "./types";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const start = Date.now();
 
 export const spaces: Space[] = [
-  { id: "checkout", name: "Checkout", question: "Why do shoppers leave with a full cart?" },
-  { id: "accounts", name: "Creating an account", question: "What happens between signing up and a first order?" },
-  { id: "returns", name: "Returns", question: "Can people send something back without help?" },
-  { id: "search", name: "Search", question: "Do shoppers find what they came for?" },
+  { id: "checkout", name: "Checkout", question: "Why do shoppers leave with a full cart?", color: "blue" },
+  { id: "accounts", name: "Creating an account", question: "What happens between signing up and a first order?", color: "purple" },
+  { id: "returns", name: "Returns", question: "Can people send something back without help?", color: "amber" },
+  { id: "search", name: "Search", question: "Do shoppers find what they came for?", color: "gray" },
 ];
 
-const sourceName: Record<Source, string> = {
-  recordings: "Session recordings",
-  analytics: "Analytics",
-  product: "Product walkthrough",
-};
+const sources = {
+  recordings: { name: "Session recordings", icon: "video", color: "pink" },
+  analytics: { name: "Analytics", icon: "chart", color: "green" },
+  product: { name: "Product walkthrough", icon: "pointer", color: "purple" },
+} as const;
 
-const area = (spaceId: string, source: Source): Area => ({ id: `${spaceId}-${source}`, spaceId, name: sourceName[source], source });
+const area = (spaceId: string, source: keyof typeof sources): Area => ({ id: `${spaceId}-${source}`, spaceId, ...sources[source] });
 
 export const areas: Area[] = [
   area("checkout", "recordings"),

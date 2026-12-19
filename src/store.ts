@@ -39,10 +39,11 @@ interface State {
   logOpen: boolean;
   shortcutsOpen: boolean;
   editing: Editing | null;
-  /** Where the task being dragged would go if it were dropped now. */
+  /** Whether a task is being dragged, and where it would go if it were dropped now. */
+  dragging: boolean;
   dropAt: Place | null;
-  /** Why a dragged task went back to where it was. */
-  moveError: string | null;
+  /** Why the last change was undone, or nothing was created. */
+  saveError: string | null;
   /** Why the board couldn't be read. */
   loadError: string | null;
   /** Problem spaces hidden from the sidebar, by id, until the Sections menu shows them again. */
@@ -61,33 +62,35 @@ interface State {
   nextUnread: () => void;
   settle: (id: string, state: Item["state"]) => void;
   ask: (id: string, text: string) => void;
-  /** Opens the dialog, or the one for a problem space while there's none to put anything in. */
+  /** Starts writing something in place, or stops. */
   edit: (editing: Editing | null) => void;
-  /** These save first and then show it; they reject with why when it can't be saved. */
-  saveSpace: (id: string | null, name: string, question: string) => Promise<void>;
+  /** These create one with a name to type over. Without a problem space it's the one in focus, and while there's none at all, it's a problem space they create. */
+  createSpace: () => Promise<void>;
+  createArea: (spaceId?: string) => Promise<void>;
+  createTask: (spaceId?: string, areaId?: string) => Promise<void>;
+  /** These show the change at once, and undo it if it can't be saved. */
+  updateSpace: (id: string, change: Partial<Omit<Space, "id">>) => Promise<void>;
+  updateArea: (id: string, change: Partial<Pick<Area, "name" | "icon" | "color">>) => Promise<void>;
+  updateTask: (id: string, change: Partial<Pick<Task, "spaceId" | "areaId" | "title" | "notes">>) => Promise<void>;
   deleteSpace: (id: string) => Promise<void>;
-  /** The group holds exactly these of the tasks that can be grouped. */
-  saveArea: (id: string | null, spaceId: string, name: string, taskIds: string[]) => Promise<void>;
   deleteArea: (id: string) => Promise<void>;
-  saveTask: (id: string | null, spaceId: string, areaId: string | null, title: string, notes: string) => Promise<void>;
-  /** Shows the task there at once, and puts it back if that can't be saved. */
-  moveTask: (id: string, to: Place) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused" | "dropAt" | "moveError">>) => void;
+  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused" | "dragging" | "dropAt" | "saveError">>) => void;
 }
 
-/** The tasks of a problem space that can be put in groups. The sample's others stay where they are, as what they found is in their group. */
-export const groupableTasks = (tasks: Task[], spaceId: string): Task[] => tasks.filter((t) => t.spaceId === spaceId && t.status === "new");
+/** One after the other, so that of two changes in a row the second is what's kept. */
+let last: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const next = last.then(work);
+  last = next.catch(() => {});
+  return next;
+}
 
 let logId = 0;
 let itemId = mock.items.length;
-
-/** `list` with `saved` in place of the one it replaces, or at the end. */
-const upsert = <T extends { id: string }>(list: T[], saved: T): T[] =>
-  list.some((x) => x.id === saved.id) ? list.map((x) => (x.id === saved.id ? { ...x, ...saved } : x)) : [...list, saved];
 
 const entry = (who: LogEntry["who"], command: string, note?: string, session?: string): LogEntry => ({
   id: ++logId,
@@ -142,7 +145,48 @@ export function focusedSpace(s: Pick<State, "focus" | "items" | "areas">): strin
 
 const HOUR = 3_600_000;
 
-export const useStore = create<State>((set, get) => ({
+export const useStore = create<State>((set, get) => {
+  /** What `save` made, or nothing once the board has said why. */
+  const created = async <T,>(save: () => Promise<T>): Promise<T | null> => {
+    set({ saveError: null });
+    try {
+      return await inTurn(save);
+    } catch (e) {
+      set({ saveError: `Nothing was created: ${e}` });
+      return null;
+    }
+  };
+  const deleted = async (remove: () => Promise<void>): Promise<boolean> => {
+    set({ saveError: null });
+    try {
+      await inTurn(remove);
+      return true;
+    } catch (e) {
+      set({ saveError: `Nothing was deleted: ${e}` });
+      return false;
+    }
+  };
+  const update = async <K extends "spaces" | "areas" | "tasks", Row extends State[K][number]>(key: K, id: string, change: Partial<Row>, save: (row: Row) => Promise<unknown>) => {
+    const find = () => (get()[key] as Row[]).find((row) => row.id === id);
+    const put = (part: Partial<Row>) => set((s) => ({ [key]: (s[key] as Row[]).map((row) => (row.id === id ? { ...row, ...part } : row)) }) as Partial<State>);
+    const row = find();
+    // Deleted while its name was still being written.
+    if (!row) return;
+    const before = Object.fromEntries(Object.keys(change).map((k) => [k, row[k as keyof Row]])) as Partial<Row>;
+    put(change);
+    set({ saveError: null });
+    try {
+      await inTurn(async () => {
+        const now = find();
+        if (now) await save(now);
+      });
+    } catch (e) {
+      put(before);
+      set({ saveError: `“${"title" in row ? row.title : row.name}” wasn't changed: ${e}` });
+    }
+  };
+
+  return {
   spaces: [],
   areas: [],
   tasks: [],
@@ -165,8 +209,9 @@ export const useStore = create<State>((set, get) => ({
   logOpen: false,
   shortcutsOpen: false,
   editing: null,
+  dragging: false,
   dropAt: null,
-  moveError: null,
+  saveError: null,
   loadError: null,
   hiddenSections: {},
 
@@ -313,14 +358,30 @@ export const useStore = create<State>((set, get) => ({
       set((s) => ({ log: [...s.log, entry(task.runner ?? "claude", `roshi reply #${id.slice(1)}`, undefined, sessionOf(task))] }));
     }, 1800);
   },
-  edit: (editing) => set((s) => ({ editing: editing && editing.type !== "space" && !s.spaces.length ? { type: "space" } : editing })),
-  saveSpace: async (id, name, question) => {
-    const space = await api.saveSpace(id, name, question);
-    set((s) => ({ spaces: upsert(s.spaces, space) }));
-    if (!id) get().focusSpace(space.id);
+  edit: (editing) => set({ editing }),
+  createSpace: async () => {
+    const space = await created(() => api.saveSpace(null, { name: "New problem space", question: "", color: "gray" }));
+    if (!space) return;
+    set((s) => ({ spaces: [...s.spaces, space], editing: { type: "space", id: space.id, field: "name", fresh: true } }));
+    get().focusSpace(space.id);
   },
+  createArea: async (given) => {
+    const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
+    if (!spaceId) return get().createSpace();
+    const area = await created(() => api.saveArea(null, { spaceId, name: "New group", icon: "layers", color: "gray" }));
+    if (area) set((s) => ({ areas: [...s.areas, area], editing: { type: "area", id: area.id, fresh: true } }));
+  },
+  createTask: async (given, areaId) => {
+    const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
+    if (!spaceId) return get().createSpace();
+    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New task", notes: "" }));
+    if (task) set((s) => ({ tasks: [...s.tasks, task], editing: { type: "task", id: task.id, field: "title", fresh: true } }));
+  },
+  updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
+  updateArea: (id, change) => update("areas", id, change, (area) => api.saveArea(id, area)),
+  updateTask: (id, change) => update("tasks", id, change, (task) => api.saveTask(id, task)),
   deleteSpace: async (id) => {
-    await api.deleteSpace(id);
+    if (!(await deleted(() => api.deleteSpace(id)))) return;
     const inFocus = focusedSpace(get()) === id;
     set((s) => ({
       spaces: s.spaces.filter((sp) => sp.id !== id),
@@ -331,20 +392,8 @@ export const useStore = create<State>((set, get) => ({
     }));
     if (inFocus) get().focusBoard();
   },
-  saveArea: async (id, spaceId, name, taskIds) => {
-    const area = await api.saveArea(id, spaceId, name, taskIds);
-    const before = groupableTasks(get().tasks, spaceId);
-    set((s) => ({
-      areas: upsert(s.areas, area),
-      tasks: s.tasks.map((t) => {
-        if (!before.includes(t)) return t;
-        return taskIds.includes(t.id) ? { ...t, areaId: area.id } : t.areaId === area.id ? { ...t, areaId: null } : t;
-      }),
-    }));
-    if (!id) get().focusSpace(spaceId);
-  },
   deleteArea: async (id) => {
-    await api.deleteArea(id);
+    if (!(await deleted(() => api.deleteArea(id)))) return;
     const { focus, items, areas } = get();
     if (focus.type === "item" && items.find((i) => i.id === focus.id)?.areaId === id) get().focusSpace(areas.find((a) => a.id === id)!.spaceId);
     set((s) => ({
@@ -353,31 +402,12 @@ export const useStore = create<State>((set, get) => ({
       items: s.items.filter((i) => i.areaId !== id),
     }));
   },
-  saveTask: async (id, spaceId, areaId, title, notes) => {
-    const task = await api.saveTask(id, spaceId, areaId, title, notes);
-    set((s) => ({ tasks: upsert(s.tasks, task) }));
-    // The space may have grown out of view.
-    const { focus } = get();
-    if (focus.type === "space" && focus.id === spaceId) get().focusSpace(spaceId);
-  },
-  moveTask: async (id, to) => {
-    const task = get().tasks.find((t) => t.id === id)!;
-    const put = ({ spaceId, areaId }: Place) => set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? { ...t, spaceId, areaId } : t)) }));
-    put(to);
-    set({ moveError: null });
-    try {
-      await api.saveTask(id, to.spaceId, to.areaId, task.title, task.notes ?? "");
-    } catch (e) {
-      put(task);
-      set({ moveError: `“${task.title}” wasn't moved: ${e}` });
-    }
-  },
   deleteTask: async (id) => {
-    await api.deleteTask(id);
-    set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }));
+    if (await deleted(() => api.deleteTask(id))) set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }));
   },
   setLimit: (limit) => set({ limit: Math.max(1, Math.min(40, limit)) }),
   toggleSection: (id) => set((s) => ({ hiddenSections: { ...s.hiddenSections, [id]: !s.hiddenSections[id] } })),
   showAllSections: () => set({ hiddenSections: {} }),
   set: (patch) => set(patch),
-}));
+  };
+});

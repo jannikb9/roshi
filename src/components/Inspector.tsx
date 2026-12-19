@@ -4,7 +4,7 @@ import { cn, timeAgo } from "../lib/utils";
 import { useStore } from "../store";
 import type { Evidence, Item } from "../types";
 import { severityLabel, severityTone } from "./Card";
-import { Button, IconButton, Kbd, Prose, RunnerIcon, runnerName, SourceIcon } from "./ui";
+import { Button, IconButton, Kbd, Prose, RunnerIcon, runnerName, GroupIcon } from "./ui";
 
 /**
  * The focused problem or finding in full: what was observed, the evidence, where it came from,
@@ -63,7 +63,7 @@ export function Inspector({ item }: { item: Item }) {
           <dd className="flex items-center gap-1.5 text-fg-muted">
             {space.name}
             <span className="text-fg-faint">·</span>
-            <SourceIcon source={area.source} className="size-3 text-fg-subtle" />
+            <GroupIcon group={area} className="size-3" />
             {area.name}
           </dd>
           <dt className="text-fg-subtle">Task</dt>

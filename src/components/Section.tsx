@@ -1,6 +1,7 @@
 import { ChevronRight, EyeOff } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
+import type { Color } from "../looks";
 import { useStore } from "../store";
 import { Tooltip } from "./ui";
 
@@ -13,6 +14,7 @@ import { Tooltip } from "./ui";
 export function Section({
   id,
   title,
+  color,
   count,
   empty,
   unread,
@@ -25,6 +27,8 @@ export function Section({
   /** What the store's `hiddenSections` knows it by. */
   id: string;
   title: string;
+  /** Its problem space's on the board. */
+  color: Color;
   count: number;
   empty: boolean;
   unread: boolean;
@@ -54,6 +58,7 @@ export function Section({
           )}
         >
           <ChevronRight size={12} className={cn("-ml-0.5 shrink-0 text-fg-subtle transition-transform", !folded && "rotate-90", empty && "opacity-40")} />
+          <span data-look={color} className="size-2 shrink-0 rounded-[3px] bg-look" />
           <span className="truncate">{title}</span>
           {unread && collapsed && <span className="size-1.5 shrink-0 rounded-full bg-news" />}
         </button>

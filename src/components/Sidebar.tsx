@@ -1,12 +1,12 @@
 import * as Popover from "@radix-ui/react-popover";
-import { CircleCheck, CircleDashed, CirclePause, Clock, Layers, ListPlus, LoaderCircle, Pencil, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
+import { CircleCheck, CircleDashed, CirclePause, Clock, Layers, ListPlus, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
 import { isTauri } from "../lib/api";
-import type { Editing, Space, Task } from "../types";
+import type { Space, Task } from "../types";
 import { Section } from "./Section";
-import { CheckBox, RunnerIcon, runnerName, SourceIcon, Tooltip, TooltipLine } from "./ui";
+import { CheckBox, RunnerIcon, runnerName, GroupIcon, Tooltip, TooltipLine } from "./ui";
 
 /** Drawn in a plain browser only: in the app, macOS puts the real ones here. */
 function TrafficLights() {
@@ -79,13 +79,14 @@ export function Sidebar() {
 
 /** The + menu: a task, a group or a problem space. */
 function CreateMenu() {
-  const edit = useStore((s) => s.edit);
-  const spaceId = useStore(focusedSpace) ?? undefined;
+  const createTask = useStore((s) => s.createTask);
+  const createArea = useStore((s) => s.createArea);
+  const createSpace = useStore((s) => s.createSpace);
   const [open, setOpen] = useState(false);
-  const entries: [string, string, typeof Plus, Editing][] = [
-    ["New task", "T", ListPlus, { type: "task", spaceId }],
-    ["New group", "G", Layers, { type: "area", spaceId }],
-    ["New problem space", "S", Scan, { type: "space" }],
+  const entries: [string, string, typeof Plus, () => Promise<void>][] = [
+    ["New task", "T", ListPlus, createTask],
+    ["New group", "G", Layers, createArea],
+    ["New problem space", "S", Scan, createSpace],
   ];
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -105,13 +106,13 @@ function CreateMenu() {
           onCloseAutoFocus={(e) => e.preventDefault()}
           className="z-50 w-52 rounded-md border border-border bg-bg-raised p-1.5 text-[12.5px] text-fg-muted shadow-lg shadow-black/20 outline-none"
         >
-          {entries.map(([label, key, Icon, editing]) => (
+          {entries.map(([label, key, Icon, create]) => (
             <button
               key={label}
               type="button"
               onClick={() => {
                 setOpen(false);
-                edit(editing);
+                void create();
               }}
               className="flex h-7 w-full items-center gap-2 rounded px-1.5 text-left hover:bg-bg-hover hover:text-fg"
             >
@@ -193,13 +194,14 @@ function SpaceSection({ space, index, filter }: { space: Space; index: number; f
   const mine = areas.filter((a) => a.spaceId === space.id);
   const listed = tasks.filter((t) => t.spaceId === space.id && (!filter || t.title.toLowerCase().includes(filter)));
   const ungrouped = listed.filter((t) => !t.areaId);
-  const edit = useStore((s) => s.edit);
+  const createTask = useStore((s) => s.createTask);
   const unread = items.some((i) => i.unread && i.state === "open" && mine.some((a) => a.id === i.areaId));
 
   return (
     <Section
       id={space.id}
       title={space.name}
+      color={space.color}
       count={listed.length}
       empty={listed.length === 0 && (!!filter || mine.length === 0)}
       unread={unread}
@@ -207,21 +209,16 @@ function SpaceSection({ space, index, filter }: { space: Space; index: number; f
       collapsed={collapsed}
       onToggle={() => setCollapsed(!collapsed)}
       actions={
-        <>
-          <SmallButton label={`Edit ${space.name}`} onClick={() => edit({ type: "space", id: space.id })}>
-            <Pencil size={12} />
-          </SmallButton>
-          <Tooltip label={<TooltipLine shortcut={String(index + 1)}>Show on the board</TooltipLine>}>
-            <button
-              type="button"
-              aria-label={`Show ${space.name} on the board`}
-              onClick={() => focusSpace(space.id)}
-              className="flex size-6 items-center justify-center rounded text-fg-subtle hover:bg-bg-active hover:text-fg"
-            >
-              <Scan size={13} />
-            </button>
-          </Tooltip>
-        </>
+        <Tooltip label={<TooltipLine shortcut={String(index + 1)}>Show on the board</TooltipLine>}>
+          <button
+            type="button"
+            aria-label={`Show ${space.name} on the board`}
+            onClick={() => focusSpace(space.id)}
+            className="flex size-6 items-center justify-center rounded text-fg-subtle hover:bg-bg-active hover:text-fg"
+          >
+            <Scan size={13} />
+          </button>
+        </Tooltip>
       }
     >
       {mine.map((area) => {
@@ -230,13 +227,10 @@ function SpaceSection({ space, index, filter }: { space: Space; index: number; f
         return (
           <div key={area.id}>
             <div className="group/area flex h-6 items-center gap-1.5 px-2 text-[11.5px] text-fg-faint">
-              <SourceIcon source={area.source} className="size-3" />
+              <GroupIcon group={area} className="size-3" />
               <span className="min-w-0 flex-1 truncate">{area.name}</span>
               <span className="hidden shrink-0 group-hover/area:flex">
-                <SmallButton label={`Edit ${area.name}`} onClick={() => edit({ type: "area", id: area.id })}>
-                  <Pencil size={11} />
-                </SmallButton>
-                <SmallButton label={`New task in ${area.name}`} onClick={() => edit({ type: "task", spaceId: space.id, areaId: area.id })}>
+                <SmallButton label={`New task in ${area.name}`} onClick={() => void createTask(space.id, area.id)}>
                   <Plus size={13} />
                 </SmallButton>
               </span>
@@ -278,7 +272,7 @@ function TaskRow({ task }: { task: Task }) {
   return (
     <button
       type="button"
-      onClick={() => (task.status === "new" ? edit({ type: "task", id: task.id }) : focusTask(task.id))}
+      onClick={() => (task.status === "new" ? edit({ type: "task", id: task.id, field: "title" }) : focusTask(task.id))}
       className={cn(
         "relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left",
         selected ? "bg-bg-active ring-1 ring-border ring-inset" : "hover:bg-bg-hover",

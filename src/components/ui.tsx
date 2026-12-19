@@ -1,9 +1,10 @@
 /** Piccolo's small controls, unchanged where they exist there. */
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { ChartColumn, Check, Layers, MonitorPlay, MousePointerClick } from "lucide-react";
+import { Check } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../lib/utils";
-import type { Runner, Source } from "../types";
+import { icons } from "../looks";
+import type { Area, Runner } from "../types";
 
 export function Tooltip({ label, children, side = "bottom" }: { label: ReactNode; children: ReactNode; side?: "top" | "bottom" | "left" | "right" }) {
   return (
@@ -88,12 +89,10 @@ export function Kbd({ children }: { children: ReactNode }) {
   );
 }
 
-const sourceIcons = { recordings: MonitorPlay, analytics: ChartColumn, product: MousePointerClick } as const;
-
-/** A group's icon: its source's in the sample data, else a plain one. */
-export function SourceIcon({ source, className }: { source?: Source; className?: string }) {
-  const Icon = source ? sourceIcons[source] : Layers;
-  return <Icon className={cn("size-3.5 shrink-0", className)} />;
+/** A group's icon, in its color. */
+export function GroupIcon({ group, className = "size-3.5" }: { group: Pick<Area, "icon" | "color">; className?: string }) {
+  const Icon = icons[group.icon];
+  return <Icon data-look={group.color} className={cn("shrink-0 text-look", className)} />;
 }
 
 /** Claude's spark, as Piccolo draws agents. */

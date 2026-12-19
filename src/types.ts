@@ -1,8 +1,7 @@
+import type { Color, IconName } from "./looks";
+
 /** What an agent reports. Roshi shows both, and neither says what to do about it. */
 export type Kind = "problem" | "finding";
-
-/** Where a group of tasks looks, in the sample data. */
-export type Source = "recordings" | "analytics" | "product";
 
 /** Who runs a task: a Claude Code session (the subscription), or Haiku over the API for simple ones. */
 export type Runner = "claude" | "haiku";
@@ -14,6 +13,7 @@ export interface Space {
   name: string;
   /** What the tasks in it are trying to understand. */
   question: string;
+  color: Color;
 }
 
 /** A group of tasks in a problem space: a lane on the board. */
@@ -21,7 +21,8 @@ export interface Area {
   id: string;
   spaceId: string;
   name: string;
-  source?: Source;
+  icon: IconName;
+  color: Color;
 }
 
 /** Something a running task reports once it has done `at` units: a new item, or one more sighting of a known one. */
@@ -96,10 +97,11 @@ export interface LogEntry {
   note?: string;
 }
 
-/** The open create or edit dialog: `id` names what is edited, without one it creates. */
-export type Editing =
-  | { type: "space"; id?: string }
-  | { type: "area"; id?: string; spaceId?: string }
-  | { type: "task"; id?: string; spaceId?: string; areaId?: string };
+/** What is being written on the board, in place. `fresh` is one just created, whose name is there to be typed over. */
+export type Editing = { id: string; fresh?: boolean } & (
+  | { type: "space"; field: "name" | "question" }
+  | { type: "area" }
+  | { type: "task"; field: "title" | "notes" }
+);
 
 export type Focus = { type: "board" } | { type: "space"; id: string } | { type: "item"; id: string };

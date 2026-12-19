@@ -2,11 +2,11 @@ import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { useEffect } from "react";
 import { AgentLog } from "./components/AgentLog";
 import { Board } from "./components/Board";
-import { EditDialog, ShortcutsDialog } from "./components/Dialogs";
+import { ShortcutsDialog } from "./components/Dialogs";
 import { Inspector } from "./components/Inspector";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
-import { focusedSpace, hasAgents, useStore } from "./store";
+import { hasAgents, useStore } from "./store";
 
 /** How often the sample agents make progress. */
 const TICK_MS = 2000;
@@ -35,7 +35,6 @@ export default function App() {
         </main>
       </div>
       <ShortcutsDialog />
-      <EditDialog />
     </TooltipPrimitive.Provider>
   );
 }
@@ -49,12 +48,12 @@ function useAgents() {
   }, []);
 }
 
-/** Single keys, as in Piccolo: none while typing or with a dialog open. */
+/** Single keys, as in Piccolo: none while typing or with a dialog open, and none that something open has taken. */
 function useShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = useStore.getState();
-      if (e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.editing) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;
@@ -75,9 +74,9 @@ function useShortcuts() {
         f: () => toggle("finding"),
         r: () => s.set({ showResolved: !s.showResolved }),
         l: () => hasAgents && s.set({ logOpen: !s.logOpen }),
-        t: () => s.edit({ type: "task", spaceId: focusedSpace(s) ?? undefined }),
-        g: () => s.edit({ type: "area", spaceId: focusedSpace(s) ?? undefined }),
-        s: () => s.edit({ type: "space" }),
+        t: () => void s.createTask(),
+        g: () => void s.createArea(),
+        s: () => void s.createSpace(),
         "?": () => s.set({ shortcutsOpen: true }),
       };
       const key = e.key.toLowerCase();
