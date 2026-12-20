@@ -94,22 +94,29 @@ fn required(text: &str, what: &str) -> Result<String> {
     Ok(text.to_string())
 }
 
-/// Gives problem spaces a color, and groups an icon and a color, in databases from before they had any.
-fn add_looks(conn: &Connection) -> rusqlite::Result<()> {
-    let version = || conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
-    if version()? >= 1 {
+/// What changed about the tables since the first version, oldest first. The database's
+/// `user_version` says how many it has had.
+const UPGRADES: [&str; 2] = [
+    "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
+    ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
+    ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
+    // Where a group comes among those of its problem space: so far, as they were created.
+    "ALTER TABLE task_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+    UPDATE task_groups SET position = id;",
+];
+
+fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
+    let done = || conn.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0));
+    let all = UPGRADES.len() as u32;
+    if done()? >= all {
         return Ok(());
     }
     // Commands open the database side by side: whichever comes second finds it done.
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    if version()? < 1 {
-        tx.execute_batch(
-            "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
-            ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
-            ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
-            PRAGMA user_version = 1;",
-        )?;
+    for upgrade in UPGRADES.iter().skip(done()? as usize) {
+        tx.execute_batch(upgrade)?;
     }
+    tx.pragma_update(None, "user_version", all.max(done()?))?;
     tx.commit()
 }
 
@@ -151,21 +158,21 @@ impl Store {
                 created_at INTEGER NOT NULL
             );",
         ))?;
-        sql(add_looks(&conn))?;
+        sql(upgrade(&conn))?;
         Ok(Self { conn })
     }
 
-    /// Everything, in the order it was created.
+    /// Everything, in the order it was created, and groups in the order they were put in.
     pub fn board(&self) -> Result<Board> {
-        fn all<T>(conn: &Connection, table: &str, from_row: fn(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>> {
-            let mut stmt = sql(conn.prepare(&format!("SELECT * FROM {table} ORDER BY id")))?;
+        fn all<T>(conn: &Connection, table: &str, order: &str, from_row: fn(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>> {
+            let mut stmt = sql(conn.prepare(&format!("SELECT * FROM {table} ORDER BY {order}")))?;
             let rows = sql(stmt.query_map([], from_row))?;
             sql(rows.collect())
         }
         Ok(Board {
-            spaces: all(&self.conn, "spaces", space_from_row)?,
-            groups: all(&self.conn, "task_groups", group_from_row)?,
-            tasks: all(&self.conn, "tasks", task_from_row)?,
+            spaces: all(&self.conn, "spaces", "id", space_from_row)?,
+            groups: all(&self.conn, "task_groups", "position, id", group_from_row)?,
+            tasks: all(&self.conn, "tasks", "id", task_from_row)?,
         })
     }
 
@@ -187,7 +194,7 @@ impl Store {
         sql(saved.optional())?.ok_or_else(|| "That problem space is gone".into())
     }
 
-    /// Creates a group in `space_id`, or changes the one with `id` (which stays in its space).
+    /// Creates a group in `space_id`, after the others there, or changes the one with `id` (which stays in its space).
     pub fn save_group(&self, id: Option<i64>, space_id: i64, name: &str, icon: &str, color: &str) -> Result<Group> {
         let name = required(name, "The name")?;
         let saved = match id {
@@ -197,12 +204,37 @@ impl Store {
                 group_from_row,
             ),
             None => self.conn.query_row(
-                "INSERT INTO task_groups (space_id, name, icon, color, created_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *",
+                "INSERT INTO task_groups (space_id, name, icon, color, created_at, position)
+                VALUES (?1, ?2, ?3, ?4, ?5, (SELECT ifnull(max(position), 0) + 1 FROM task_groups WHERE space_id = ?1)) RETURNING *",
                 params![space_id, name, icon, color, now_ms()],
                 group_from_row,
             ),
         };
         sql(saved.optional())?.ok_or_else(|| "That group is gone".into())
+    }
+
+    /// Puts a group, with its tasks, in `space_id`: before the group `before` there, or after them all.
+    pub fn move_group(&self, id: i64, space_id: i64, before: Option<i64>) -> Result<()> {
+        // Dropped without a commit, it undoes everything.
+        let tx = sql(self.conn.unchecked_transaction())?;
+        let mut order: Vec<i64> = {
+            let mut stmt = sql(tx.prepare("SELECT id FROM task_groups WHERE space_id = ?1 AND id <> ?2 ORDER BY position, id"))?;
+            let rows = sql(stmt.query_map([space_id, id], |r| r.get(0)))?;
+            sql(rows.collect())?
+        };
+        let at = match before {
+            Some(before) => order.iter().position(|&group| group == before).ok_or("The group it goes before is gone")?,
+            None => order.len(),
+        };
+        order.insert(at, id);
+        if sql(tx.execute("UPDATE task_groups SET space_id = ?2 WHERE id = ?1", [id, space_id]))? == 0 {
+            return Err("That group is gone".into());
+        }
+        sql(tx.execute("UPDATE tasks SET space_id = ?2 WHERE group_id = ?1", [id, space_id]))?;
+        for (position, group) in (1i64..).zip(order) {
+            sql(tx.execute("UPDATE task_groups SET position = ?2 WHERE id = ?1", [group, position]))?;
+        }
+        sql(tx.commit())
     }
 
     /// Creates a task, or changes or moves the one with `id`.
@@ -271,6 +303,11 @@ pub async fn delete_space(id: i64) -> Result<()> {
 #[tauri::command]
 pub async fn save_group(id: Option<i64>, space_id: i64, name: String, icon: String, color: String) -> Result<Group> {
     with_store(move |s| s.save_group(id, space_id, &name, &icon, &color)).await
+}
+
+#[tauri::command]
+pub async fn move_group(id: i64, space_id: i64, before: Option<i64>) -> Result<()> {
+    with_store(move |s| s.move_group(id, space_id, before)).await
 }
 
 #[tauri::command]
@@ -364,6 +401,50 @@ mod tests {
         assert_eq!(board.spaces, [Space { id: 1, name: "Activation".into(), question: "Why?".into(), color: "gray".into() }]);
         assert_eq!(board.groups, [Group { id: 1, space_id: 1, name: "Sessions".into(), icon: "layers".into(), color: "gray".into() }]);
         assert_eq!((board.tasks.len(), board.tasks[0].group_id, board.tasks[0].notes.as_str()), (1, Some(1), "Ten"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_group_moves_with_its_tasks() {
+        let (dir, store) = fixture("moves");
+        let (a, b) = (store.save_space(None, "A", "", "gray").unwrap().id, store.save_space(None, "B", "", "gray").unwrap().id);
+        let group = |space, name| store.save_group(None, space, name, "layers", "gray").unwrap().id;
+        let (one, two, three, other) = (group(a, "1"), group(a, "2"), group(a, "3"), group(b, "4"));
+        let task = store.save_task(None, a, Some(three), "In 3", "").unwrap().id;
+        let order = |space| store.board().unwrap().groups.iter().filter(|g| g.space_id == space).map(|g| g.id).collect::<Vec<_>>();
+
+        store.move_group(three, a, Some(one)).unwrap();
+        assert_eq!(order(a), [three, one, two]);
+        store.move_group(three, a, None).unwrap();
+        assert_eq!(order(a), [one, two, three]);
+        store.move_group(three, b, Some(other)).unwrap();
+        assert_eq!((order(a), order(b)), (vec![one, two], vec![three, other]));
+        let moved = &store.board().unwrap().tasks[0];
+        assert_eq!((moved.id, moved.space_id, moved.group_id), (task, b, Some(three)));
+        // A new one goes last, however the others were moved.
+        let new = group(b, "5");
+        assert_eq!(order(b), [three, other, new]);
+
+        // Nothing moves if it can't go there.
+        assert!(store.move_group(three, a, Some(other)).is_err());
+        assert!(store.move_group(three, 999, None).is_err());
+        assert!(store.move_group(999, a, None).is_err());
+        assert_eq!((order(a), order(b)), (vec![one, two], vec![three, other, new]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_database_with_colors_keeps_its_order() {
+        let (dir, store) = fixture("order");
+        let space = store.save_space(None, "A", "", "pink").unwrap().id;
+        for name in ["1", "2"] {
+            store.save_group(None, space, name, "video", "blue").unwrap();
+        }
+        // As the version before left it.
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; PRAGMA user_version = 1;").unwrap();
+        drop(store);
+        let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
+        assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

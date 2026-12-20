@@ -1,6 +1,5 @@
 import { CircleDashed, Ellipsis } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import type { MouseEvent, ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useStore, type Place } from "../store";
 import type { Task } from "../types";
@@ -8,12 +7,13 @@ import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, MenuLine } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { GroupIcon } from "./ui";
+import { Ghost, useDrag } from "./useDrag";
 
 /** A column that tasks can be dropped in. */
-export function Column({ id, spaceId, areaId, children }: Place & { id?: string; children: ReactNode }) {
+export function Column({ id, spaceId, areaId, faded, children }: Place & { id?: string; faded?: boolean; children: ReactNode }) {
   const over = useStore((s) => s.dropAt?.spaceId === spaceId && s.dropAt.areaId === areaId);
   return (
-    <div id={id} data-column data-space={spaceId} data-area={areaId ?? undefined} className="relative flex w-[280px] shrink-0 flex-col gap-2.5">
+    <div id={id} data-column data-space={spaceId} data-area={areaId ?? undefined} className={cn("relative flex w-[280px] shrink-0 flex-col gap-2.5", faded && "opacity-40")}>
       {over && <div className="pointer-events-none absolute -inset-2 rounded-xl border border-accent bg-accent/5" />}
       {children}
     </div>
@@ -47,67 +47,6 @@ function placeAt(x: number, y: number, task: Task): Place | null {
   return place.spaceId === task.spaceId && place.areaId === task.areaId ? null : place;
 }
 
-/** How far the pointer goes before a press is a drag and no longer a click. */
-const DRAG_FROM = 5;
-
-/** Lets a task be dragged to another column. Esc leaves it where it is. */
-function useTaskDrag(task: Task) {
-  const set = useStore((s) => s.set);
-  const updateTask = useStore((s) => s.updateTask);
-  const press = useRef<{ x: number; y: number; left: number; top: number; width: number; scale: number } | null>(null);
-  const dragged = useRef(false);
-  /** Where the copy under the pointer is, while there is one. */
-  const [ghost, setGhost] = useState<CSSProperties | null>(null);
-  const dragging = ghost !== null;
-
-  const stop = useCallback(() => {
-    press.current = null;
-    setGhost(null);
-    set({ dragging: false, dropAt: null });
-  }, [set]);
-
-  useEffect(() => {
-    if (!dragging) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      // Nothing else on the board takes keys meanwhile.
-      e.stopImmediatePropagation();
-      if (e.key === "Escape") stop();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [dragging, stop]);
-
-  const handlers = {
-    onPointerDown: (e: PointerEvent<HTMLElement>) => {
-      dragged.current = false;
-      if (e.button !== 0) return;
-      const el = e.currentTarget;
-      const box = el.getBoundingClientRect();
-      press.current = { x: e.clientX, y: e.clientY, left: box.left, top: box.top, width: el.offsetWidth, scale: box.width / el.offsetWidth };
-      el.setPointerCapture(e.pointerId);
-    },
-    onPointerMove: (e: PointerEvent<HTMLElement>) => {
-      const from = press.current;
-      if (!from) return;
-      const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
-      if (!dragged.current && Math.hypot(dx, dy) < DRAG_FROM) return;
-      dragged.current = true;
-      setGhost({ left: from.left + dx, top: from.top + dy, width: from.width, transform: `scale(${from.scale})` });
-      set({ dragging: true, dropAt: placeAt(e.clientX, e.clientY, task) });
-    },
-    onPointerUp: (e: PointerEvent<HTMLElement>) => {
-      // Looked up again: the board may have been scrolled under a pointer that stood still.
-      const to = press.current && dragged.current ? placeAt(e.clientX, e.clientY, task) : null;
-      stop();
-      if (to) void updateTask(task.id, to);
-    },
-    onPointerCancel: stop,
-  };
-  /** Whether a click is only the end of a drag. One from the keyboard never is. */
-  const endsDrag = (e: { detail: number }) => dragged.current && e.detail > 0;
-  return { ghost, handlers, endsDrag };
-}
-
 const card = "flex items-start gap-2 rounded-lg border bg-bg px-3 py-2.5 text-left";
 const title = "text-[13px] leading-[18px] font-medium text-fg";
 const notes = "mt-1 text-[12px] leading-[17px] text-fg-subtle";
@@ -116,7 +55,13 @@ const notes = "mt-1 text-[12px] leading-[17px] text-fg-subtle";
 export function TaskCard({ task }: { task: Task }) {
   const edit = useStore((s) => s.edit);
   const editing = useStore((s) => (s.editing?.type === "task" && s.editing.id === task.id ? s.editing : null));
-  const { ghost, handlers, endsDrag } = useTaskDrag(task);
+  const set = useStore((s) => s.set);
+  const update = useStore((s) => s.updateTask);
+  const { ghost, handlers, endsDrag } = useDrag<Place>({
+    at: (x, y) => placeAt(x, y, task),
+    show: (dropAt, dragging) => set({ dragging, dropAt }),
+    drop: (to) => void update(task.id, to),
+  });
   if (editing) return <TaskEditor task={task} field={editing.field} fresh={editing.fresh} />;
 
   const open = (e: MouseEvent<HTMLElement>) => {
@@ -129,13 +74,11 @@ export function TaskCard({ task }: { task: Task }) {
         <TaskText task={task} />
       </button>
       <TaskMenu task={task} />
-      {ghost &&
-        createPortal(
-          <div aria-hidden className={cn(card, "pointer-events-none fixed z-50 origin-top-left border-accent shadow-lg shadow-black/30")} style={ghost}>
-            <TaskText task={task} />
-          </div>,
-          document.body,
-        )}
+      {ghost && (
+        <Ghost style={ghost} className={card}>
+          <TaskText task={task} />
+        </Ghost>
+      )}
     </div>
   );
 }

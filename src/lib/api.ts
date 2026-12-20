@@ -57,6 +57,10 @@ export const api = {
   saveArea: async (id: string | null, { spaceId, name, icon, color }: Omit<Area, "id">): Promise<Area> =>
     isTauri ? toArea(await invoke("save_group", { id: num(id), spaceId: num(spaceId), name, icon, color })) : { id: mockId(id), spaceId, name, icon, color },
 
+  /** Its tasks come along. Without `before` it goes after the other groups. */
+  moveArea: async (id: string, { spaceId, before }: { spaceId: string; before: string | null }): Promise<void> =>
+    isTauri ? invoke("move_group", { id: num(id), spaceId: num(spaceId), before: num(before) }) : undefined,
+
   /** Its tasks stay in the problem space, in no group. */
   deleteArea: async (id: string): Promise<void> => (isTauri ? invoke("delete_group", { id: num(id) }) : undefined),
 

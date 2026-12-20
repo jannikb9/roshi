@@ -25,6 +25,7 @@ pub fn run() {
             board::save_space,
             board::delete_space,
             board::save_group,
+            board::move_group,
             board::delete_group,
             board::save_task,
             board::delete_task,

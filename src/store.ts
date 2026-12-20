@@ -18,6 +18,12 @@ export interface Place {
   areaId: string | null;
 }
 
+/** Where a group can be put in a problem space: before another group, or with `null` after all of them. */
+export interface Slot {
+  spaceId: string;
+  before: string | null;
+}
+
 interface State {
   spaces: Space[];
   areas: Area[];
@@ -42,6 +48,8 @@ interface State {
   /** Whether a task is being dragged, and where it would go if it were dropped now. */
   dragging: boolean;
   dropAt: Place | null;
+  /** Where the group being dragged would go. */
+  dropSlot: Slot | null;
   /** Why the last change was undone, or nothing was created. */
   saveError: string | null;
   /** Why the board couldn't be read. */
@@ -71,6 +79,8 @@ interface State {
   /** These show the change at once, and undo it if it can't be saved. */
   updateSpace: (id: string, change: Partial<Omit<Space, "id">>) => Promise<void>;
   updateArea: (id: string, change: Partial<Pick<Area, "name" | "icon" | "color">>) => Promise<void>;
+  /** Takes its tasks along. */
+  moveArea: (id: string, to: Slot) => Promise<void>;
   updateTask: (id: string, change: Partial<Pick<Task, "spaceId" | "areaId" | "title" | "notes">>) => Promise<void>;
   deleteSpace: (id: string) => Promise<void>;
   deleteArea: (id: string) => Promise<void>;
@@ -78,7 +88,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused" | "dragging" | "dropAt" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -87,6 +97,16 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   const next = last.then(work);
   last = next.catch(() => {});
   return next;
+}
+
+/** The board with a group and its tasks put somewhere else. The groups of a problem space are in the order they have in `areas`. */
+function withMoved(s: Pick<State, "areas" | "tasks">, id: string, { spaceId, before }: Slot): Pick<State, "areas" | "tasks"> {
+  const area = s.areas.find((a) => a.id === id);
+  if (!area) return s;
+  const areas = s.areas.filter((a) => a.id !== id);
+  const index = areas.findIndex((a) => a.id === before);
+  areas.splice(index < 0 ? areas.length : index, 0, { ...area, spaceId });
+  return { areas, tasks: s.tasks.map((t) => (t.areaId === id ? { ...t, spaceId } : t)) };
 }
 
 let logId = 0;
@@ -211,6 +231,7 @@ export const useStore = create<State>((set, get) => {
   editing: null,
   dragging: false,
   dropAt: null,
+  dropSlot: null,
   saveError: null,
   loadError: null,
   hiddenSections: {},
@@ -379,6 +400,19 @@ export const useStore = create<State>((set, get) => {
   },
   updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
   updateArea: (id, change) => update("areas", id, change, (area) => api.saveArea(id, area)),
+  moveArea: async (id, to) => {
+    const { areas } = get();
+    const area = areas.find((a) => a.id === id);
+    if (!area) return;
+    const mates = areas.filter((a) => a.spaceId === area.spaceId);
+    const back: Slot = { spaceId: area.spaceId, before: mates[mates.indexOf(area) + 1]?.id ?? null };
+    set((s) => ({ ...withMoved(s, id, to), saveError: null }));
+    try {
+      await inTurn(() => api.moveArea(id, to));
+    } catch (e) {
+      set((s) => ({ ...withMoved(s, id, back), saveError: `“${area.name}” wasn't moved: ${e}` }));
+    }
+  },
   updateTask: (id, change) => update("tasks", id, change, (task) => api.saveTask(id, task)),
   deleteSpace: async (id) => {
     if (!(await deleted(() => api.deleteSpace(id)))) return;

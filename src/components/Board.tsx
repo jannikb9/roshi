@@ -1,7 +1,7 @@
 import { ChevronRight, CirclePause, Clock, LayersPlus, ListPlus, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { cn, plural } from "../lib/utils";
-import { focusedSpace, laneItems, useStore } from "../store";
+import { focusedSpace, laneItems, useStore, type Slot } from "../store";
 import type { Area, Space } from "../types";
 import { Card } from "./Card";
 import { Editable } from "./Editable";
@@ -9,6 +9,7 @@ import { BoardMenu, DeleteItem, LookPicker, MenuLine } from "./LookMenu";
 import { firstLine, Markdown } from "./Markdown";
 import { Column, NoGroupStrip, TaskCard } from "./TaskCard";
 import { Button, GroupIcon, IconButton, RunnerIcon, runnerName } from "./ui";
+import { Ghost, useDrag } from "./useDrag";
 
 /** The board's position: where the world's origin is in the viewport, and its scale. */
 interface View {
@@ -330,6 +331,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
         {lanes.map((area) => (
           <Lane key={area.id} area={area} />
         ))}
+        <LastSlot spaceId={space.id} />
       </div>
       {!ungrouped.length && lanes.length > 0 && <NoGroupStrip spaceId={space.id} />}
     </section>
@@ -485,6 +487,36 @@ function AddHere({ label, onClick }: { label: string; onClick: () => void }) {
 
 const heading = "text-[11px] leading-5 font-semibold tracking-wide uppercase";
 
+/** Where a dragged group would go, marked in the gap between two columns. */
+const slotLine = "pointer-events-none absolute inset-y-0 w-0.5 rounded-full bg-accent";
+
+/** The place after the last column. It takes no room: it undoes the gap before it. */
+function LastSlot({ spaceId }: { spaceId: string }) {
+  const over = useStore((s) => s.dropSlot?.spaceId === spaceId && s.dropSlot.before === null);
+  if (!over) return null;
+  return (
+    <div className="relative -ml-5">
+      <div className={cn(slotLine, "left-[7px]")} />
+    </div>
+  );
+}
+
+/** The place for a group at a point of the window: anywhere in a problem space, by which columns it's between. */
+function slotAt(x: number, y: number, area: Area): Slot | null {
+  const section = document.elementFromPoint(x, y)?.closest<HTMLElement>('section[id^="space-"]');
+  if (!section) return null;
+  const spaceId = section.id.slice("space-".length);
+  const lanes = [...section.querySelectorAll<HTMLElement>("[data-area]")];
+  const next = lanes.findIndex((lane) => {
+    const box = lane.getBoundingClientRect();
+    return x < box.left + box.width / 2;
+  });
+  const at = next < 0 ? lanes.length : next;
+  // Right before or after itself it stays where it is.
+  if ([at, at - 1].some((i) => lanes[i]?.dataset.area === area.id)) return null;
+  return { spaceId, before: lanes[at]?.dataset.area ?? null };
+}
+
 /** An area's column: its unresolved cards, then what agents are doing there now. */
 function Lane({ area }: { area: Area }) {
   const items = useStore((s) => s.items);
@@ -497,6 +529,13 @@ function Lane({ area }: { area: Area }) {
   const update = useStore((s) => s.updateArea);
   const remove = useStore((s) => s.deleteArea);
   const createTask = useStore((s) => s.createTask);
+  const move = useStore((s) => s.moveArea);
+  const slotBefore = useStore((s) => s.dropSlot?.before === area.id);
+  const { ghost, handlers, endsDrag } = useDrag<Slot>({
+    at: (x, y) => slotAt(x, y, area),
+    show: (dropSlot) => set({ dropSlot }),
+    drop: (to) => void move(area.id, to),
+  });
   const editing = useStore((s) => (s.editing?.type === "area" && s.editing.id === area.id ? s.editing : null));
   const shown = laneItems(items, area.id, filter, showResolved);
   const settled = items.filter((i) => i.areaId === area.id && i.state !== "open").length;
@@ -506,7 +545,8 @@ function Lane({ area }: { area: Area }) {
   const queued = mine.filter((t) => t.status === "queued").length;
 
   return (
-    <Column id={`area-${area.id}`} spaceId={area.spaceId} areaId={area.id}>
+    <Column id={`area-${area.id}`} spaceId={area.spaceId} areaId={area.id} faded={!!ghost}>
+      {slotBefore && <div className={cn(slotLine, "-left-[11px]")} />}
       <div data-look={area.color} className="flex h-5 items-center gap-1.5">
         <BoardMenu label={`Icon and color of ${area.name}`} trigger={<GroupIcon group={area} className="size-3" />} className="grid size-5 shrink-0 place-items-center rounded-md bg-look-soft hover:ring-1 hover:ring-look">
           {() => (
@@ -528,12 +568,26 @@ function Lane({ area }: { area: Area }) {
             className={cn(heading, "h-5 min-w-0 flex-1 rounded ring-1 ring-look-focus ring-offset-2 ring-offset-bg-raised whitespace-pre text-fg")}
           />
         ) : (
-          <button type="button" data-card title="Rename" onClick={() => edit({ type: "area", id: area.id })} className={cn(heading, "min-w-0 flex-1 cursor-text truncate text-left text-fg-subtle hover:text-fg")}>
+          <button
+            type="button"
+            data-card
+            title="Click to rename, drag to move"
+            {...handlers}
+            onClick={(e) => endsDrag(e) || edit({ type: "area", id: area.id })}
+            className={cn(heading, "min-w-0 flex-1 cursor-text truncate text-left text-fg-subtle hover:text-fg")}
+          >
             {area.name}
           </button>
         )}
         <AddHere label={`New task in ${area.name}`} onClick={() => void createTask(area.spaceId, area.id)} />
       </div>
+      {ghost && (
+        <Ghost style={{ ...ghost, width: undefined }} className="flex items-center gap-2 rounded-lg border bg-bg px-2.5 py-2 whitespace-nowrap">
+          <GroupIcon group={area} />
+          <span className={cn(heading, "text-fg")}>{area.name}</span>
+          <span className="text-[12px] text-fg-subtle">{plural(mine.length, "task")}</span>
+        </Ghost>
+      )}
       {shown.map((item) => (
         <Card key={item.id} item={item} />
       ))}
