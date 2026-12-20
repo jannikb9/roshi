@@ -7,7 +7,7 @@ import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, MenuLine } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { RunIcon, stateLabel } from "./RunHistory";
-import { GroupIcon } from "./ui";
+import { GroupIcon, Tooltip } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
 
 /** A column that tasks can be dropped in. */
@@ -124,22 +124,31 @@ function TaskText({ task }: { task: Task }) {
   );
 }
 
-/** The card with its title and details to write in, and the way to its agent prompt. */
+/** The card with its title and details to write in, and on its left the way to its agent prompt. */
 function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "notes"; fresh?: boolean }) {
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateTask);
   const set = useStore((s) => s.set);
   const done = () => edit(null);
+  const label = task.agentPrompt ? "Edit agent prompt" : "Add agent prompt";
   return (
     <div data-card data-editor className={cn(card, "border-accent")}>
-      <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
+      {/* The text keeps the focus until the dialog takes it, which saves it. By keyboard the menu leads there. */}
+      <Tooltip label={label} side="left">
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={label}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => set({ promptOf: task.id })}
+          className={cn("-m-1 mt-[-2px] shrink-0 self-start rounded p-1 hover:bg-bg-hover hover:text-fg", task.agentPrompt ? "text-fg-subtle" : "text-fg-faint")}
+        >
+          <Bot className="size-3.5" />
+        </button>
+      </Tooltip>
       <div className="flex min-w-0 flex-1 flex-col">
         <Editable label="Task" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
         <Editable label="Details" value={task.notes ?? ""} multiline placeholder="Add details" focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
-        {/* The text keeps the focus until the dialog takes it, which saves it. By keyboard the menu leads there. */}
-        <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => set({ promptOf: task.id })} className={cn(marker, "mt-1.5 self-start", !task.agentPrompt && "text-fg-faint")}>
-          <Bot className="size-3.5" /> {task.agentPrompt ? "Agent prompt" : "Add agent prompt"}
-        </button>
       </div>
     </div>
   );
