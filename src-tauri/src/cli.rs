@@ -26,12 +26,17 @@ const USAGE: &str = "Roshi keeps a list of due tasks. An agent asks for the one 
 pub fn run(args: &[String]) -> Option<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match words.as_slice() {
-        ["task", "next", rest @ ..] => next(rest),
-        ["task", "done", rest @ ..] => finish(rest),
-        ["help" | "--help" | "-h"] => {
+        // Asking for help after a command, as with most tools, shows it instead of running the command.
+        ["help" | "--help" | "-h"] | ["task", "help"] => {
             println!("{USAGE}");
             return Some(0);
         }
+        ["task", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
+            println!("{USAGE}");
+            return Some(0);
+        }
+        ["task", "next", rest @ ..] => next(rest),
+        ["task", "done", rest @ ..] => finish(rest),
         ["task", ..] => {
             eprintln!("{USAGE}");
             return Some(2);
@@ -268,6 +273,9 @@ mod tests {
         assert_eq!(run(&args(&[])), None);
         assert_eq!(run(&args(&["-psn_0_12345"])), None);
         assert_eq!(run(&args(&["help"])), Some(0));
+        assert_eq!(run(&args(&["task", "next", "--help"])), Some(0));
+        assert_eq!(run(&args(&["task", "done", "12", "-h"])), Some(0));
+        assert_eq!(run(&args(&["task", "help"])), Some(0));
         assert_eq!(run(&args(&["task", "later"])), Some(2));
         assert_eq!(run(&args(&["task", "next"])), Some(1));
         assert_eq!(run(&args(&["task", "done", "12"])), Some(1));
