@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { CircleCheck, CircleDashed, CirclePause, Clock, Layers, ListPlus, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
+import { Bot, CircleCheck, CircleDashed, CirclePause, Clock, Layers, ListPlus, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
@@ -285,7 +285,7 @@ function TaskRow({ task }: { task: Task }) {
         {task.status === "done" && <CircleCheck size={14} className="text-add" />}
         {task.status === "queued" && (held ? <CirclePause size={14} className="text-warn" /> : <Clock size={14} className="text-fg-faint" />)}
       </span>
-      <span className={cn("line-clamp-2 pr-4 text-[13px] leading-[18px]", unread ? "font-semibold text-fg" : "text-fg-muted")}>{task.title}</span>
+      <span className={cn("line-clamp-2 text-[13px] leading-[18px]", task.agentPrompt && unread ? "pr-8" : "pr-4", unread ? "font-semibold text-fg" : "text-fg-muted")}>{task.title}</span>
       {task.runner && (
         <span className="flex items-center gap-1.5 text-[11.5px] text-fg-faint">
           <RunnerIcon runner={task.runner} className="size-3" />
@@ -308,6 +308,7 @@ function TaskRow({ task }: { task: Task }) {
           <span className="block h-full bg-accent transition-[width] duration-700" style={{ width: `${(task.done / task.total) * 100}%` }} />
         </span>
       )}
+      {task.agentPrompt && <Bot role="img" aria-label="Has an agent prompt" className={cn("absolute top-2.5 size-3.5 text-fg-subtle", unread ? "right-5" : "right-2")} />}
       {unread && <span className="absolute top-3 right-2 size-1.5 rounded-full bg-news" aria-label="Reported something new" />}
     </button>
   );

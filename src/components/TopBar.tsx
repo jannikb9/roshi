@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronRight, CirclePause, Keyboard, Minus, Pause, Play, Plus, SquareTerminal } from "lucide-react";
+import { ChevronRight, CirclePause, History, Keyboard, ListOrdered, ListTodo, Minus, Pause, Play, Plus, SquareTerminal } from "lucide-react";
 import { cn, plural } from "../lib/utils";
 import { focusedSpace, hasAgents, openCount, useStore } from "../store";
 import { CheckBox, IconButton, Tooltip, TooltipLine } from "./ui";
@@ -44,6 +44,15 @@ export function TopBar() {
 
         {/* What agents reported, and what controls them: there are none in the app yet. */}
         {hasAgents && <AgentControls />}
+        <IconButton label="Due tasks" shortcut="U" className="size-7" onClick={() => s.set({ dueOpen: true })}>
+          <ListOrdered className="size-4" />
+        </IconButton>
+        <IconButton label="Action items" shortcut="A" className="size-7" onClick={() => s.set({ actionList: { id: null } })}>
+          <ListTodo className="size-4" />
+        </IconButton>
+        <IconButton label="Run history" shortcut="H" className="size-7" onClick={() => s.set({ history: { taskId: null } })}>
+          <History className="size-4" />
+        </IconButton>
         <IconButton label="Keyboard shortcuts" shortcut="?" className="size-7" onClick={() => s.set({ shortcutsOpen: true })}>
           <Keyboard className="size-4" />
         </IconButton>

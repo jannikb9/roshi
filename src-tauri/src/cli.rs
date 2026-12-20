@@ -1,0 +1,275 @@
+//! `roshi task next` and `roshi task done`: how agents get tasks and hand in what came out. It's the
+//! app's own program, run with words after it, and it works on the same data whether the app is open
+//! or not.
+
+use crate::board::{now_ms, sql, Artifact, NewSuggestion, Result, Run, Store, Task};
+use crate::due::Next;
+use rusqlite::OptionalExtension;
+use serde_json::{json, Value};
+use std::io::Read;
+use std::path::Path;
+
+const USAGE: &str = "Roshi keeps a list of due tasks. An agent asks for the one on top, does it, and hands in what came out.
+
+  roshi task next --model <model> [--json]
+      Starts a run of the next due task and prints what to do, with the run's number.
+      Prints that nothing is due when as many runs are open as you allow, or when every task with
+      an agent prompt has an open run. A run is open until you've reviewed what came out.
+
+  roshi task done <run> --result <file> [--artifact <file.html>]… [--suggestions <file.json>]
+      Completes the run. The result is Markdown, from a file or with - from standard input.
+      Each artifact is an HTML page that came out of it, by its file name.
+      Suggested action items are a JSON list of {\"title\", \"description\", \"priority\"}: the
+      description is Markdown, the priority urgent, high, medium, low or none.";
+
+/// What the app does with these words: `None` when they're not a command, and it should open.
+pub fn run(args: &[String]) -> Option<i32> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match words.as_slice() {
+        ["task", "next", rest @ ..] => next(rest),
+        ["task", "done", rest @ ..] => finish(rest),
+        ["help" | "--help" | "-h"] => {
+            println!("{USAGE}");
+            return Some(0);
+        }
+        ["task", ..] => {
+            eprintln!("{USAGE}");
+            return Some(2);
+        }
+        _ => return None,
+    };
+    Some(match done {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    })
+}
+
+/// The values of the options in `words`, in order, and the words that are none.
+struct Options<'a> {
+    pairs: Vec<(&'a str, &'a str)>,
+    rest: Vec<&'a str>,
+    flags: Vec<&'a str>,
+}
+
+fn options<'a>(words: &[&'a str], flags: &[&str]) -> Result<Options<'a>> {
+    let (mut pairs, mut rest, mut on) = (vec![], vec![], vec![]);
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        if flags.contains(&word) {
+            on.push(word);
+        } else if word.starts_with("--") {
+            let value = words.next().ok_or_else(|| format!("{word} needs a value"))?;
+            pairs.push((word, *value));
+        } else {
+            rest.push(word);
+        }
+    }
+    Ok(Options { pairs, rest, flags: on })
+}
+
+impl<'a> Options<'a> {
+    fn all(&self, name: &str) -> Vec<&'a str> {
+        self.pairs.iter().filter(|(n, _)| *n == name).map(|(_, v)| *v).collect()
+    }
+
+    fn one(&self, name: &str) -> Result<Option<&'a str>> {
+        match self.all(name).as_slice() {
+            [] => Ok(None),
+            [value] => Ok(Some(value)),
+            _ => Err(format!("{name} can only be given once")),
+        }
+    }
+
+    /// Refuses what isn't one of `known`, which is likely a typo.
+    fn only(&self, known: &[&str]) -> Result<()> {
+        match self.pairs.iter().find(|(n, _)| !known.contains(n)) {
+            Some((name, _)) => Err(format!("roshi doesn't know {name}. See roshi help.")),
+            None => Ok(()),
+        }
+    }
+}
+
+fn read(file: &str) -> Result<String> {
+    let mut text = String::new();
+    if file == "-" {
+        std::io::stdin().read_to_string(&mut text).map_err(|e| format!("Standard input: {e}"))?;
+        return Ok(text);
+    }
+    std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))
+}
+
+fn next(words: &[&str]) -> Result<()> {
+    let options = options(words, &["--json"])?;
+    options.only(&["--model"])?;
+    if let Some(word) = options.rest.first() {
+        return Err(format!("roshi task next takes no {word}. See roshi help."));
+    }
+    let model = options.one("--model")?.ok_or("Say which model does the task, with --model.")?;
+    let store = Store::open()?;
+    let json = options.flags.contains(&"--json");
+    let (task, run) = match store.next_task(model)? {
+        Next::Run(task, run) => (task, run),
+        Next::Full { open, limit } => {
+            if json {
+                println!("{}", json!({ "run": null, "why": "full" }));
+            } else {
+                println!("Nothing is due: {open} runs are open, and {limit} may be. A run is open until its result is reviewed in Roshi.");
+            }
+            return Ok(());
+        }
+        Next::Nothing => {
+            if json {
+                println!("{}", json!({ "run": null, "why": "nothing" }));
+            } else {
+                println!("Nothing is due: every task with an agent prompt has an open run, or none has one.");
+            }
+            return Ok(());
+        }
+    };
+    let (space, question, group) = whereabouts(&store, &task)?;
+    if json {
+        let brief = json!({
+            "run": run.id,
+            "task": { "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes },
+            "problemSpace": { "name": space, "question": question },
+            "group": group,
+        });
+        println!("{brief}");
+    } else {
+        println!("{}", brief(&task, &run, &space, &question, group.as_deref()));
+    }
+    Ok(())
+}
+
+/// The task's problem space, with its question, and its group if it has one.
+fn whereabouts(store: &Store, task: &Task) -> Result<(String, String, Option<String>)> {
+    let (space, question) = sql(store.conn.query_row("SELECT name, question FROM spaces WHERE id = ?1", [task.space_id], |r| Ok((r.get(0)?, r.get(1)?))))?;
+    let group = match task.group_id {
+        Some(id) => sql(store.conn.query_row("SELECT name FROM task_groups WHERE id = ?1", [id], |r| r.get(0)).optional())?,
+        None => None,
+    };
+    Ok((space, question, group))
+}
+
+/// What an agent reads: what the task is about, how to do it, and how to hand it in.
+fn brief(task: &Task, run: &Run, space: &str, question: &str, group: Option<&str>) -> String {
+    let mut text = format!("Run {} of “{}”\n", run.id, task.title);
+    text += &format!("Problem space: {space}");
+    if !question.is_empty() {
+        text += &format!(". {question}");
+    }
+    if let Some(group) = group {
+        text += &format!("\nGroup: {group}");
+    }
+    text += &format!("\n\n{}\n", task.agent_prompt);
+    if !task.notes.is_empty() {
+        text += &format!("\nDetails:\n{}\n", task.notes);
+    }
+    text += &format!(
+        "\nWhen it's done, hand in what came out:\n  roshi task done {} --result result.md\n\
+        Add --artifact page.html for each HTML page it made, and --suggestions suggestions.json for action\n\
+        items it suggests: [{{\"title\": \"…\", \"description\": \"Markdown\", \"priority\": \"high\"}}]",
+        run.id
+    );
+    text
+}
+
+fn finish(words: &[&str]) -> Result<()> {
+    let options = options(words, &[])?;
+    options.only(&["--result", "--artifact", "--suggestions"])?;
+    let id = match options.rest.as_slice() {
+        [id] => id.parse::<i64>().map_err(|_| format!("{id} isn't a run's number"))?,
+        [] => return Err("Say which run is done: roshi task done <run> --result <file>".into()),
+        [_, word, ..] => return Err(format!("roshi task done takes no {word}. See roshi help.")),
+    };
+    let result = read(options.one("--result")?.ok_or("Hand in the result with --result <file>, or --result - to read it from standard input.")?)?;
+    let artifacts = options
+        .all("--artifact")
+        .into_iter()
+        .map(|file| {
+            let name = Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            Ok(Artifact { name, content: read(file)? })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let suggestions = match options.one("--suggestions")? {
+        Some(file) => suggestions(&read(file)?).map_err(|e| format!("{file}: {e}"))?,
+        None => vec![],
+    };
+    let store = Store::open()?;
+    // Said plainly, since an agent that gets it wrong reads this.
+    let before = store.run(id)?;
+    if before.completed_at.is_some() {
+        return Err(format!("Run {id} is already done"));
+    }
+    let expired = now_ms() - before.started_at > store.settings()?.run_expiry_minutes * 60 * 1000;
+    let run = store.complete_run(id, &result, &artifacts, &suggestions)?;
+    let mut done = format!("Run {} is done", run.id);
+    let counts: Vec<String> = [(run.artifacts.len(), "artifact"), (run.suggestions.len(), "suggested action item")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
+        .collect();
+    if !counts.is_empty() {
+        done += &format!(", with {}", counts.join(" and "));
+    }
+    done += ".";
+    if expired {
+        done += " It had expired, so its task may have been handed out again meanwhile.";
+    }
+    println!("{done}");
+    Ok(())
+}
+
+/// Suggested action items as an agent writes them, with a priority by name or as Linear numbers it.
+fn suggestions(text: &str) -> Result<Vec<NewSuggestion>> {
+    let list: Vec<Value> = serde_json::from_str(text).map_err(|e| format!("This isn't a JSON list: {e}"))?;
+    list.into_iter()
+        .map(|item| {
+            let text = |key: &str| item.get(key).and_then(Value::as_str).map(str::to_string);
+            let priority = match item.get("priority") {
+                None | Some(Value::Null) => 0,
+                Some(Value::Number(n)) => n.as_i64().ok_or_else(|| format!("{n} isn't a priority"))?,
+                Some(Value::String(name)) => match name.to_lowercase().as_str() {
+                    "none" | "no priority" => 0,
+                    "urgent" => 1,
+                    "high" => 2,
+                    "medium" => 3,
+                    "low" => 4,
+                    _ => return Err(format!("“{name}” isn't a priority: say urgent, high, medium, low or none")),
+                },
+                Some(other) => return Err(format!("{other} isn't a priority")),
+            };
+            let title = text("title").ok_or("Each action item needs a title")?;
+            Ok(NewSuggestion { title, description: text("description").unwrap_or_default(), priority })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_suggestions_as_agents_write_them() {
+        let read = suggestions(r#"[{"title": "Fix it", "description": "Why", "priority": "High"}, {"title": "Look", "priority": 4}, {"title": "Later"}]"#).unwrap();
+        let read: Vec<_> = read.iter().map(|s| (s.title.as_str(), s.description.as_str(), s.priority)).collect();
+        assert_eq!(read, [("Fix it", "Why", 2), ("Look", "", 4), ("Later", "", 0)]);
+        assert!(suggestions(r#"[{"title": "Fix", "priority": "soon"}]"#).is_err());
+        assert!(suggestions(r#"[{"description": "No title"}]"#).is_err());
+        assert!(suggestions(r#"{"title": "Not a list"}"#).is_err());
+    }
+
+    #[test]
+    fn tells_commands_from_opening_the_app() {
+        let args = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(run(&args(&[])), None);
+        assert_eq!(run(&args(&["-psn_0_12345"])), None);
+        assert_eq!(run(&args(&["help"])), Some(0));
+        assert_eq!(run(&args(&["task", "later"])), Some(2));
+        assert_eq!(run(&args(&["task", "next"])), Some(1));
+        assert_eq!(run(&args(&["task", "done", "12"])), Some(1));
+    }
+}

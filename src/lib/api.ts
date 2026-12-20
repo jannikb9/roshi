@@ -1,7 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { Area, Space, Task } from "../types";
+import type { ActionItem, Area, Due, DueOrder, DueTask, Run, Settings, Space, Suggestion, Task, LinearConnection } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -9,7 +9,10 @@ export const isTauri = "__TAURI_INTERNALS__" in window;
 interface Rows {
   spaces: { id: number; name: string; question: string; color: string }[];
   groups: { id: number; spaceId: number; name: string; icon: string; color: string }[];
-  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string }[];
+  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string }[];
+  runs: (Omit<Run, "id" | "taskId" | "suggestions"> & { id: number; taskId: number; suggestions: (Omit<Suggestion, "id"> & { id: number })[] })[];
+  actionItems: (Omit<ActionItem, "id" | "suggestionId"> & { id: number; suggestionId: number | null })[];
+  settings: Settings;
 }
 
 const toSpace = (row: Rows["spaces"][number]): Space => ({ ...row, id: String(row.id), color: asColor(row.color) });
@@ -20,6 +23,7 @@ const toTask = (row: Rows["tasks"][number]): Task => ({
   areaId: row.groupId === null ? null : String(row.groupId),
   title: row.title,
   notes: row.notes,
+  agentPrompt: row.agentPrompt,
   status: "new",
   done: 0,
   total: 0,
@@ -27,14 +31,36 @@ const toTask = (row: Rows["tasks"][number]): Task => ({
   emits: [],
 });
 
+const toRun = (row: Rows["runs"][number]): Run => ({
+  ...row,
+  id: String(row.id),
+  taskId: String(row.taskId),
+  suggestions: row.suggestions.map((s) => ({ ...s, id: String(s.id) })),
+});
+const toActionItem = (row: Rows["actionItems"][number]): ActionItem => ({ ...row, id: String(row.id), suggestionId: row.suggestionId === null ? null : String(row.suggestionId) });
+
+const toDue = (row: { order: DueOrder; slots: number; open: number; tasks: (Omit<DueTask, "taskId"> & { taskId: number })[] }): Due => ({
+  order: row.order,
+  slots: row.slots,
+  open: row.open,
+  tasks: row.tasks.map((t) => ({ ...t, taskId: String(t.taskId) })),
+});
+
 const num = (id: string | null) => (id === null ? null : Number(id));
 let created = 0;
+let mockLinear: LinearConnection | null = null;
+/** Counts logins in the sample, which take a moment as if someone were letting Roshi in. */
+let mockLogins = 0;
 const mockId = (id: string | null) => id ?? `new${++created}`;
 
 export interface Board {
   spaces: Space[];
   areas: Area[];
   tasks: Task[];
+  /** The latest first. */
+  runs: Run[];
+  actionItems: ActionItem[];
+  settings: Settings;
 }
 
 /**
@@ -43,9 +69,9 @@ export interface Board {
  */
 export const api = {
   loadBoard: async (): Promise<Board> => {
-    if (!isTauri) return { spaces: mock.spaces, areas: mock.areas, tasks: mock.tasks };
+    if (!isTauri) return { spaces: mock.spaces, areas: mock.areas, tasks: mock.tasks, runs: mock.runs, actionItems: mock.actionItems, settings: mock.settings };
     const rows = await invoke<Rows>("load_board");
-    return { spaces: rows.spaces.map(toSpace), areas: rows.groups.map(toArea), tasks: rows.tasks.map(toTask) };
+    return { spaces: rows.spaces.map(toSpace), areas: rows.groups.map(toArea), tasks: rows.tasks.map(toTask), runs: rows.runs.map(toRun), actionItems: rows.actionItems.map(toActionItem), settings: rows.settings };
   },
 
   saveSpace: async (id: string | null, { name, question, color }: Omit<Space, "id">): Promise<Space> =>
@@ -64,10 +90,90 @@ export const api = {
   /** Its tasks stay in the problem space, in no group. */
   deleteArea: async (id: string): Promise<void> => (isTauri ? invoke("delete_group", { id: num(id) }) : undefined),
 
-  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "" }: Pick<Task, "spaceId" | "areaId" | "title" | "notes">): Promise<Task> =>
+  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "" }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt">): Promise<Task> =>
     isTauri
-      ? toTask(await invoke("save_task", { id: num(id), spaceId: num(spaceId), groupId: num(areaId), title, notes }))
-      : { id: mockId(id), spaceId, areaId, title, notes, status: "new", done: 0, total: 0, unit: "", emits: [] },
+      ? toTask(await invoke("save_task", { id: num(id), spaceId: num(spaceId), groupId: num(areaId), title, notes, agentPrompt }))
+      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, status: "new", done: 0, total: 0, unit: "", emits: [] },
 
   deleteTask: async (id: string): Promise<void> => (isTauri ? invoke("delete_task", { id: num(id) }) : undefined),
+
+  saveActionItem: async (id: string | null, { title, description, priority }: Omit<Suggestion, "id">): Promise<ActionItem> =>
+    isTauri
+      ? toActionItem(await invoke("save_action_item", { id: num(id), title, description, priority }))
+      : { id: mockId(id), suggestionId: null, title, description, priority, createdAt: Date.now(), doneAt: null, ticket: null },
+
+  /** Makes an action item of a suggestion, which can be done once. */
+  addSuggestion: async (suggestion: Suggestion): Promise<ActionItem> =>
+    isTauri
+      ? toActionItem(await invoke("add_suggestion", { id: num(suggestion.id) }))
+      : { ...suggestion, id: mockId(null), suggestionId: suggestion.id, createdAt: Date.now(), doneAt: null, ticket: null },
+
+  setActionItemDone: async (id: string, done: boolean): Promise<void> => (isTauri ? invoke("set_action_item_done", { id: num(id), done }) : undefined),
+
+  /** What it was made from stays a suggestion. */
+  deleteActionItem: async (id: string): Promise<void> => (isTauri ? invoke("delete_action_item", { id: num(id) }) : undefined),
+
+  /** The teams in Linear, or `null` while it isn't connected. */
+  linearTeams: async (): Promise<LinearConnection | null> => (isTauri ? invoke("linear_teams") : mockLinear),
+
+  /** With an API key, in place of a login. */
+  linearConnect: async (key: string): Promise<LinearConnection> => (isTauri ? invoke("linear_connect", { key }) : (mockLinear = { teams: mock.teams, via: "key" })),
+
+  /** Through the browser, in place of an API key. It waits until Linear sends the browser back. */
+  linearLogin: async (): Promise<LinearConnection> => {
+    if (isTauri) return invoke("linear_login");
+    const login = ++mockLogins;
+    await new Promise((done) => setTimeout(done, 2500));
+    if (login !== mockLogins) throw "Connecting Linear was cancelled";
+    return (mockLinear = { teams: mock.teams, via: "login" });
+  },
+
+  linearLoginCancel: async (): Promise<void> => {
+    if (isTauri) return invoke("linear_login_cancel");
+    mockLogins++;
+  },
+
+  linearDisconnect: async (): Promise<void> => {
+    if (isTauri) return invoke("linear_disconnect");
+    mockLinear = null;
+  },
+
+  createTicket: async (item: ActionItem, teamId: string): Promise<ActionItem> =>
+    isTauri ? toActionItem(await invoke("create_ticket", { id: num(item.id), teamId })) : { ...item, ticket: { name: `SHOP-${100 + ++created}`, url: "https://linear.app" } },
+
+  openTicket: async (id: string): Promise<void> => (isTauri ? invoke("open_ticket", { id: num(id) }) : undefined),
+
+  /** Marks what came out of a run as looked at, or not. */
+  setRunReviewed: async (id: string, reviewed: boolean): Promise<void> => {
+    if (isTauri) await invoke("set_run_reviewed", { id: num(id), reviewed });
+  },
+
+  setRunLimit: async (limit: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
+    if (isTauri) return toDue(await invoke("set_run_limit", { limit }));
+    mock.settings.runLimit = limit;
+    return mock.due(sample);
+  },
+
+  setRunExpiry: async (minutes: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
+    if (isTauri) return toDue(await invoke("set_run_expiry", { minutes }));
+    mock.settings.runExpiryMinutes = minutes;
+    return mock.due(sample);
+  },
+
+  /** The sample's order needs what's on the board, which the app reads itself. */
+  dueTasks: async (sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => (isTauri ? toDue(await invoke("due_tasks")) : mock.due(sample)),
+
+  setDueOrder: async (order: DueOrder, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> =>
+    isTauri ? toDue(await invoke("set_due_order", { order })) : mock.due(sample, order),
+
+  /** Puts the due tasks in your own order, which is the one they're in from then on. */
+  arrangeDue: async (ids: string[], sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
+    if (isTauri) return toDue(await invoke("arrange_due", { ids: ids.map(Number) }));
+    mock.arrangeDue(ids);
+    return mock.due(sample, "manual");
+  },
+
+  /** Where a frame gets one of a run's artifacts. In the app that's artifact.rs, where a run's files are next to each other. */
+  artifactUrl: (runId: string, name: string): string =>
+    isTauri ? `${convertFileSrc("", "artifact")}${runId}/${encodeURIComponent(name)}` : `data:text/html;charset=utf-8,${encodeURIComponent(mock.artifacts[name] ?? "")}`,
 };

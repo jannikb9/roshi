@@ -1,0 +1,600 @@
+//! Turns action items into tickets in Linear. Roshi gets in with a login in the browser, or with a
+//! personal API key, and keeps either in the system's keychain.
+
+use crate::board::{db_path, now_ms, with_store, ActionItem, Result, Store, Ticket};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+const ENDPOINT: &str = "https://api.linear.app/graphql";
+const WEB: &str = "https://linear.app/";
+
+/// Roshi's application in Linear. It isn't a secret: with PKCE, each login makes up its own.
+const CLIENT_ID: &str = "687e484fa660f98cba2d17d34f289e03";
+/// Where Linear sends the browser back to, as the application in Linear lists it.
+const PORT: u16 = 47615;
+/// Enough to list teams and create tickets in them.
+const SCOPES: &str = "read,issues:create";
+const LOGIN_GONE: &str = "Linear no longer accepts Roshi's login. Connect Linear again.";
+const CANCELLED: &str = "Connecting Linear was cancelled";
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Team {
+    pub id: String,
+    pub name: String,
+}
+
+/// While developing, `ROSHI_LINEAR_URL` stands in for Linear, to try this without making tickets.
+fn stand_in() -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var("ROSHI_LINEAR_URL").ok()
+    } else {
+        None
+    }
+}
+
+fn endpoint() -> String {
+    stand_in().unwrap_or_else(|| ENDPOINT.into())
+}
+
+/// Logins start on Linear's site, and their tokens come from its API.
+fn oauth(path: &str) -> String {
+    match stand_in() {
+        Some(url) => format!("{}/oauth/{path}", url.trim_end_matches("/graphql")),
+        None if path == "authorize" => format!("{WEB}oauth/authorize"),
+        None => format!("https://api.linear.app/oauth/{path}"),
+    }
+}
+
+/// The data the key goes with is part of its name, so that trying the app elsewhere doesn't touch the real one.
+fn key_entry() -> Result<keyring::Entry> {
+    keyring::Entry::new("Roshi: Linear API key", &db_path().to_string_lossy()).map_err(keychain)
+}
+
+fn keychain(e: keyring::Error) -> String {
+    format!("The keychain: {e}")
+}
+
+/// Linear's teams, and how Roshi gets in: `"login"` or `"key"`.
+#[derive(Debug, Serialize)]
+pub struct Connection {
+    teams: Vec<Team>,
+    via: &'static str,
+}
+
+/// A login in the browser: its access lasts a day, and the refresh token gets the next one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Login {
+    access: String,
+    refresh: String,
+    /// When the access token runs out, in ms.
+    expires: i64,
+}
+
+/// What Roshi gets into Linear with: one or the other, never both, in one keychain entry.
+/// An API key is kept as it is, a login as JSON.
+#[derive(Debug, PartialEq)]
+enum Credential {
+    Key(String),
+    Login(Login),
+}
+
+fn saved() -> Result<Option<Credential>> {
+    match key_entry()?.get_password() {
+        Ok(text) => Ok(Some(match serde_json::from_str(&text) {
+            Ok(login) => Credential::Login(login),
+            Err(_) => Credential::Key(text),
+        })),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(keychain(e)),
+    }
+}
+
+fn keep(credential: &Credential) -> Result<()> {
+    let text = match credential {
+        Credential::Key(key) => key.clone(),
+        Credential::Login(login) => serde_json::to_string(login).map_err(|e| e.to_string())?,
+    };
+    key_entry()?.set_password(&text).map_err(keychain)
+}
+
+/// One refresh at a time, so that the next one finds the token the last one got.
+static REFRESHING: Mutex<()> = Mutex::new(());
+
+/// What goes in the Authorization header, and whether it's a login, with a login's access renewed
+/// when it's about to run out.
+fn authorization() -> Result<Option<(String, &'static str)>> {
+    let _one_at_a_time = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
+    match saved()? {
+        None => Ok(None),
+        Some(Credential::Key(key)) => Ok(Some((key, "key"))),
+        Some(Credential::Login(mut login)) => {
+            if login.expires - now_ms() < 60_000 {
+                login = refresh(&oauth("token"), &login)?;
+                keep(&Credential::Login(login.clone()))?;
+            }
+            Ok(Some((format!("Bearer {}", login.access), "login")))
+        }
+    }
+}
+
+/// Ends a kept login in Linear too, as far as Linear can be reached, before something else takes its place.
+fn end_login() {
+    if let Ok(Some(Credential::Login(login))) = saved() {
+        for (token, hint) in [(&login.refresh, "refresh_token"), (&login.access, "access_token")] {
+            let _ = agent().post(oauth("revoke")).send_form([("token", token.as_str()), ("token_type_hint", hint)]);
+        }
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        // What's wrong is in the body, whatever the status.
+        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build(),
+    )
+}
+
+fn call<T: DeserializeOwned>(endpoint: &str, key: &str, query: &str, variables: Value) -> Result<T> {
+    let mut response = agent()
+        .post(endpoint)
+        .header("Authorization", key)
+        .send_json(json!({ "query": query, "variables": variables }))
+        .map_err(|e| format!("Linear can't be reached: {e}"))?;
+    let status = response.status();
+    let mut body: Value = response.body_mut().read_json().map_err(|_| format!("Linear answered with {status}"))?;
+    if let Some(error) = body["errors"].get(0) {
+        let details = &error["extensions"];
+        if details["code"] == "AUTHENTICATION_ERROR" {
+            return Err(if key.starts_with("Bearer ") { LOGIN_GONE } else { "Linear doesn't accept this API key" }.into());
+        }
+        let message = details["userPresentableMessage"].as_str().or(error["message"].as_str()).unwrap_or("something went wrong");
+        return Err(format!("Linear: {message}"));
+    }
+    serde_json::from_value(body["data"].take()).map_err(|_| format!("Linear answered with {status} and something Roshi doesn't understand"))
+}
+
+fn teams(endpoint: &str, key: &str) -> Result<Vec<Team>> {
+    #[derive(Deserialize)]
+    struct Data {
+        teams: Nodes,
+    }
+    #[derive(Deserialize)]
+    struct Nodes {
+        nodes: Vec<Team>,
+    }
+    let mut teams = call::<Data>(endpoint, key, "{ teams(first: 250) { nodes { id name } } }", json!({}))?.teams.nodes;
+    teams.sort_by_key(|team| team.name.to_lowercase());
+    Ok(teams)
+}
+
+fn create_issue(endpoint: &str, key: &str, team_id: &str, item: &ActionItem) -> Result<Ticket> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        issue_create: Created,
+    }
+    #[derive(Deserialize)]
+    struct Created {
+        issue: Option<Issue>,
+    }
+    #[derive(Deserialize)]
+    struct Issue {
+        identifier: String,
+        url: String,
+    }
+    let created: Data = call(
+        endpoint,
+        key,
+        "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { identifier url } } }",
+        json!({ "input": { "teamId": team_id, "title": item.title, "description": item.description, "priority": item.priority } }),
+    )?;
+    let issue = created.issue_create.issue.ok_or("Linear didn't create the ticket")?;
+    Ok(Ticket { name: issue.identifier, url: issue.url })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Logging in through the browser, with PKCE, as an app that can't keep a secret does
+
+#[derive(Deserialize)]
+struct Token {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: i64,
+}
+
+fn token(url: &str, form: &[(&str, &str)]) -> Result<Login> {
+    let mut response = agent().post(url).send_form(form.iter().copied()).map_err(|e| format!("Linear can't be reached: {e}"))?;
+    let status = response.status();
+    let body: Value = response.body_mut().read_json().map_err(|_| format!("Linear answered with {status}"))?;
+    if let Some(error) = body["error"].as_str() {
+        return Err(if error == "invalid_grant" { LOGIN_GONE.into() } else { format!("Linear: {}", body["error_description"].as_str().unwrap_or(error)) });
+    }
+    let token: Token = serde_json::from_value(body).map_err(|_| format!("Linear answered with {status} and something Roshi doesn't understand"))?;
+    Ok(Login { access: token.access_token, refresh: token.refresh_token.unwrap_or_default(), expires: now_ms() + token.expires_in * 1000 })
+}
+
+/// A refresh also gets the next refresh token, and with it 30 more days.
+fn refresh(url: &str, login: &Login) -> Result<Login> {
+    let fresh = token(url, &[("grant_type", "refresh_token"), ("refresh_token", &login.refresh), ("client_id", CLIENT_ID)])?;
+    Ok(Login { refresh: if fresh.refresh.is_empty() { login.refresh.clone() } else { fresh.refresh }, ..fresh })
+}
+
+fn random() -> Result<String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn redirect() -> String {
+    format!("http://127.0.0.1:{PORT}/callback")
+}
+
+/// Counts logins, so that starting one or cancelling ends the one that waits.
+static ATTEMPT: AtomicU64 = AtomicU64::new(0);
+
+/// An earlier login may still be letting go of the port.
+fn listen() -> Result<TcpListener> {
+    let until = Instant::now() + Duration::from_secs(1);
+    loop {
+        match TcpListener::bind(("127.0.0.1", PORT)) {
+            Ok(listener) => return Ok(listener),
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return Err(format!("Another program uses port {PORT}, where Linear sends the browser back to Roshi. Quit it, or use an API key.")),
+        }
+    }
+}
+
+/// Lets the browser in Linear's place, then waits for it to come back with a code for this login.
+fn login(authorize: &str, token_url: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<Login> {
+    let attempt = ATTEMPT.fetch_add(1, Ordering::SeqCst) + 1;
+    let listener = listen()?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let (verifier, state) = (random()?, random()?);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
+    // Asking every time lets you pick the workspace, when you're in more than one.
+    open(&format!(
+        "{authorize}?client_id={CLIENT_ID}&redirect_uri={}&response_type=code&scope={}&state={state}&code_challenge={challenge}&code_challenge_method=S256&prompt=consent",
+        encode(&redirect()),
+        encode(SCOPES)
+    ))?;
+
+    let until = Instant::now() + Duration::from_secs(10 * 60);
+    loop {
+        if ATTEMPT.load(Ordering::SeqCst) != attempt {
+            return Err(CANCELLED.into());
+        }
+        if Instant::now() > until {
+            return Err("Linear didn't send the browser back within 10 minutes. Connect Linear again.".into());
+        }
+        let stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let Some((mut stream, query)) = callback(stream) else { continue };
+        if query("state").as_deref() != Some(state.as_str()) {
+            // Someone else's, or an old tab's: this login keeps waiting.
+            page(&mut stream, "400 Bad Request", "This isn't the login Roshi waits for", "Connect Linear in Roshi again.");
+            continue;
+        }
+        let result = match (query("code"), query("error")) {
+            (Some(code), _) => token(
+                token_url,
+                &[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &redirect()), ("client_id", CLIENT_ID), ("code_verifier", &verifier)],
+            ),
+            (None, Some(error)) if error == "access_denied" => Err("You didn't let Roshi into Linear".into()),
+            (None, error) => Err(format!("Linear: {}", query("error_description").or(error).unwrap_or_else(|| "something went wrong".into()))),
+        };
+        match &result {
+            Ok(_) => page(&mut stream, "200 OK", "Roshi is connected to Linear", "You can close this tab."),
+            Err(e) => page(&mut stream, "200 OK", "Roshi isn't connected to Linear", e),
+        }
+        return result;
+    }
+}
+
+/// The browser coming back, with what its address says, or nothing for anything else it asks for.
+fn callback(mut stream: TcpStream) -> Option<(TcpStream, impl Fn(&str) -> Option<String>)> {
+    stream.set_nonblocking(false).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).ok()?;
+    let target = line.split(' ').nth(1)?;
+    let Some(query) = target.strip_prefix("/callback?").map(str::to_owned) else {
+        let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return None;
+    };
+    let get = move |name: &str| {
+        query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key == name).then(|| percent_decode_str(&value.replace('+', " ")).decode_utf8_lossy().into_owned())
+        })
+    };
+    Some((stream, get))
+}
+
+/// What the browser tab shows when it's back.
+fn page(stream: &mut TcpStream, status: &str, title: &str, text: &str) {
+    let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><title>Roshi</title><body style=\"font:15px -apple-system,sans-serif;background:#111;color:#ddd;display:grid;place-content:center;height:90vh;text-align:center\"><h1 style=\"font-size:20px\">{}</h1><p style=\"color:#999\">{}</p>",
+        escape(title),
+        escape(text)
+    );
+    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
+}
+
+/// While developing with a stand-in, there's no browser to send: the address goes to stderr instead.
+fn open_browser(url: &str) -> Result<()> {
+    if stand_in().is_some() {
+        eprintln!("roshi: log in at {url}");
+        return Ok(());
+    }
+    open::that_detached(url).map_err(|e| format!("The browser didn't open: {e}"))
+}
+
+/// Creates an action item's ticket and keeps which one it is. There's one at most.
+fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> Result<ActionItem> {
+    let item = store.action_item(id)?;
+    if let Some(ticket) = item.ticket {
+        return Err(format!("It's already {} in Linear", ticket.name));
+    }
+    let ticket = create_issue(endpoint, key, team_id, &item)?;
+    store.set_ticket(id, &ticket).map_err(|e| format!("{} was created in Linear, but Roshi couldn't keep that: {e}", ticket.name))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tauri commands
+
+/// The teams a ticket can go to, or nothing while Linear isn't connected.
+#[tauri::command]
+pub async fn linear_teams() -> Result<Option<Connection>> {
+    with_store(|_| authorization()?.map(|(key, via)| Ok(Connection { teams: teams(&endpoint(), &key)?, via })).transpose()).await
+}
+
+/// Logs in through the browser and keeps the login in place of an API key, then comes back to the front.
+#[tauri::command]
+pub async fn linear_login(app: AppHandle) -> Result<Connection> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let login = login(&oauth("authorize"), &oauth("token"), open_browser)?;
+        let teams = teams(&endpoint(), &format!("Bearer {}", login.access))?;
+        end_login();
+        keep(&Credential::Login(login))?;
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_focus();
+        }
+        Ok(Connection { teams, via: "login" })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ends the login that waits for the browser, if there is one.
+#[tauri::command]
+pub fn linear_login_cancel() {
+    ATTEMPT.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Keeps an API key in place of a login, if Linear accepts it.
+#[tauri::command]
+pub async fn linear_connect(key: String) -> Result<Connection> {
+    with_store(move |_| {
+        let key = key.trim();
+        let teams = teams(&endpoint(), key)?;
+        end_login();
+        keep(&Credential::Key(key.into()))?;
+        Ok(Connection { teams, via: "key" })
+    })
+    .await
+}
+
+/// A login is also ended in Linear, as far as it can be reached. An API key stays until it's deleted there.
+#[tauri::command]
+pub async fn linear_disconnect() -> Result<()> {
+    with_store(|_| {
+        end_login();
+        match key_entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(keychain(e)),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn create_ticket(id: i64, team_id: String) -> Result<ActionItem> {
+    with_store(move |s| create(&s, &endpoint(), &authorization()?.ok_or("Linear isn't connected")?.0, id, &team_id)).await
+}
+
+/// Opens an action item's ticket in the browser, or in Linear's app if that takes its links.
+#[tauri::command]
+pub async fn open_ticket(id: i64) -> Result<()> {
+    with_store(move |s| {
+        let ticket = s.action_item(id)?.ticket.ok_or("It has no ticket in Linear")?;
+        if !ticket.url.starts_with(WEB) {
+            return Err(format!("{} isn't in Linear", ticket.url));
+        }
+        open::that_detached(ticket.url).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    /// Answers one request as Linear would, and gives back its key and its body.
+    fn linear(status: &'static str, answer: Value) -> (String, std::thread::JoinHandle<(String, String)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/graphql", listener.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut key, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let Some((name, value)) = line.trim().split_once(": ") else {
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    continue;
+                };
+                match name.to_lowercase().as_str() {
+                    "authorization" => key = value.into(),
+                    "content-length" => length = value.parse().unwrap(),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let answer = answer.to_string();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+            (key, String::from_utf8(body).unwrap())
+        });
+        (url, asked)
+    }
+
+    #[test]
+    fn an_action_item_becomes_one_ticket() {
+        let dir = std::env::temp_dir().join(format!("roshi-linear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open_at(&dir.join("roshi.db")).unwrap();
+        let id = store.save_action_item(None, "Fix “Pay”", "It *hangs*\n\nOften", 2).unwrap().id;
+
+        // Nothing is kept of a ticket that wasn't created.
+        let (url, asked) = linear("200 OK", json!({ "errors": [{ "message": "x", "extensions": { "userPresentableMessage": "No such team" } }] }));
+        assert_eq!(create(&store, &url, "key", id, "t1").unwrap_err(), "Linear: No such team");
+        asked.join().unwrap();
+        assert_eq!(store.action_item(id).unwrap().ticket, None);
+
+        let (url, asked) = linear("200 OK", json!({ "data": { "issueCreate": { "issue": { "identifier": "ENG-7", "url": "https://linear.app/x/issue/ENG-7" } } } }));
+        let ticket = create(&store, &url, "key", id, "t1").unwrap().ticket.unwrap();
+        assert_eq!((ticket.name.as_str(), ticket.url.as_str()), ("ENG-7", "https://linear.app/x/issue/ENG-7"));
+        let (key, body) = asked.join().unwrap();
+        assert_eq!(key, "key");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["variables"]["input"], json!({ "teamId": "t1", "title": "Fix “Pay”", "description": "It *hangs*\n\nOften", "priority": 2 }));
+
+        // Doesn't even ask.
+        assert_eq!(create(&store, "http://127.0.0.1:1", "key", id, "t1").unwrap_err(), "It's already ENG-7 in Linear");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lists_teams_and_says_when_a_key_is_wrong() {
+        let (url, asked) = linear("200 OK", json!({ "data": { "teams": { "nodes": [{ "id": "2", "name": "Web" }, { "id": "1", "name": "apps" }] } } }));
+        assert_eq!(teams(&url, "key").unwrap().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["apps", "Web"]);
+        asked.join().unwrap();
+        let (url, asked) = linear("401 Unauthorized", json!({ "errors": [{ "message": "x", "extensions": { "code": "AUTHENTICATION_ERROR" } }] }));
+        assert_eq!(teams(&url, "wrong").unwrap_err(), "Linear doesn't accept this API key");
+        asked.join().unwrap();
+        assert!(teams("http://127.0.0.1:1", "key").unwrap_err().starts_with("Linear can't be reached"));
+        let (url, asked) = linear("401 Unauthorized", json!({ "errors": [{ "message": "x", "extensions": { "code": "AUTHENTICATION_ERROR" } }] }));
+        assert_eq!(teams(&url, "Bearer gone").unwrap_err(), LOGIN_GONE);
+        asked.join().unwrap();
+    }
+
+    fn param(query: &str, name: &str) -> String {
+        query.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).map(|value| percent_decode_str(value).decode_utf8_lossy().into_owned()).unwrap()
+    }
+
+    /// What a browser gets back from Roshi for an address.
+    fn visit(path: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", PORT)).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let mut page = String::new();
+        stream.read_to_string(&mut page).unwrap();
+        page
+    }
+
+    // In one test, as they share the port.
+    #[test]
+    fn logs_in_through_the_browser_or_stops_waiting() {
+        let (url, asked) = linear("200 OK", json!({ "access_token": "a1", "refresh_token": "r1", "expires_in": 86400, "token_type": "Bearer" }));
+        let pages = std::sync::Arc::new(Mutex::new(vec![]));
+        let seen = pages.clone();
+        let mut challenge = String::new();
+        let kept = login("https://linear.test/oauth/authorize", &url, |address| {
+            let (base, query) = address.split_once('?').unwrap();
+            assert_eq!(base, "https://linear.test/oauth/authorize");
+            assert_eq!(param(query, "client_id"), CLIENT_ID);
+            assert_eq!(param(query, "redirect_uri"), "http://127.0.0.1:47615/callback");
+            assert_eq!(param(query, "scope"), "read,issues:create");
+            assert_eq!(param(query, "code_challenge_method"), "S256");
+            challenge = param(query, "code_challenge");
+            let state = param(query, "state");
+            std::thread::spawn(move || {
+                let mut pages = seen.lock().unwrap();
+                pages.push(visit("/favicon.ico"));
+                pages.push(visit("/callback?code=stolen&state=old"));
+                pages.push(visit(&format!("/callback?code=c%2B1&state={state}")));
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((kept.access.as_str(), kept.refresh.as_str()), ("a1", "r1"));
+        assert!((kept.expires - now_ms() - 86_400_000).abs() < 5_000);
+        let (_, form) = asked.join().unwrap();
+        assert_eq!(param(&form, "grant_type"), "authorization_code");
+        assert_eq!(param(&form, "code"), "c+1");
+        assert_eq!(param(&form, "client_id"), CLIENT_ID);
+        assert_eq!(param(&form, "redirect_uri"), "http://127.0.0.1:47615/callback");
+        assert_eq!(URL_SAFE_NO_PAD.encode(Sha256::digest(param(&form, "code_verifier").as_bytes())), challenge);
+        while pages.lock().unwrap().len() < 3 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let pages = pages.lock().unwrap();
+        assert!(pages[0].starts_with("HTTP/1.1 404"));
+        assert!(pages[1].starts_with("HTTP/1.1 400") && pages[1].contains("isn't the login Roshi waits for"));
+        assert!(pages[2].starts_with("HTTP/1.1 200") && pages[2].contains("Roshi is connected to Linear"));
+
+        // Saying no in Linear.
+        let error = login("https://linear.test", "http://127.0.0.1:1", |address| {
+            let state = param(address.split_once('?').unwrap().1, "state");
+            std::thread::spawn(move || visit(&format!("/callback?error=access_denied&state={state}")));
+            Ok(())
+        });
+        assert_eq!(error.unwrap_err(), "You didn't let Roshi into Linear");
+
+        // Cancelling, and the port is free again for the next one.
+        let error = login("https://linear.test", "http://127.0.0.1:1", |_| {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                linear_login_cancel();
+            });
+            Ok(())
+        });
+        assert_eq!(error.unwrap_err(), CANCELLED);
+        drop(listen().unwrap());
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_login_going_until_linear_ends_it() {
+        let old = Login { access: "a1".into(), refresh: "r1".into(), expires: 0 };
+        let (url, asked) = linear("200 OK", json!({ "access_token": "a2", "expires_in": 86400 }));
+        assert_eq!(refresh(&url, &old).unwrap().refresh, "r1");
+        let (_, form) = asked.join().unwrap();
+        assert_eq!((param(&form, "grant_type"), param(&form, "refresh_token")), ("refresh_token".into(), "r1".into()));
+        let (url, asked) = linear("200 OK", json!({ "access_token": "a3", "refresh_token": "r3", "expires_in": 86400 }));
+        assert_eq!(refresh(&url, &old).unwrap().refresh, "r3");
+        asked.join().unwrap();
+        let (url, asked) = linear("400 Bad Request", json!({ "error": "invalid_grant", "error_description": "expired" }));
+        assert_eq!(refresh(&url, &old).unwrap_err(), LOGIN_GONE);
+        asked.join().unwrap();
+    }
+}

@@ -1,8 +1,17 @@
+mod artifact;
 mod board;
+mod cli;
+mod due;
+mod linear;
 mod menu;
 mod webview;
 
 use tauri::Manager;
+
+/// Runs a command an agent gave, if `args` is one, and says with what exit code it ended.
+pub fn command(args: &[String]) -> Option<i32> {
+    cli::run(args)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -18,8 +27,10 @@ pub fn run() {
         .setup(|app| {
             menu::install(app)?;
             webview::render_at_display_rate(app);
+            board::watch(app.handle().clone());
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol(artifact::SCHEME, artifact::serve)
         .invoke_handler(tauri::generate_handler![
             board::load_board,
             board::save_space,
@@ -29,6 +40,25 @@ pub fn run() {
             board::delete_group,
             board::save_task,
             board::delete_task,
+            board::start_run,
+            board::complete_run,
+            board::set_run_reviewed,
+            board::save_action_item,
+            board::add_suggestion,
+            board::set_action_item_done,
+            board::delete_action_item,
+            due::due_tasks,
+            due::set_due_order,
+            due::arrange_due,
+            due::set_run_limit,
+            due::set_run_expiry,
+            linear::linear_teams,
+            linear::linear_connect,
+            linear::linear_login,
+            linear::linear_login_cancel,
+            linear::linear_disconnect,
+            linear::create_ticket,
+            linear::open_ticket,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

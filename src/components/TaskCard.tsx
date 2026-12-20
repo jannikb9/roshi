@@ -1,11 +1,12 @@
-import { CircleDashed, Ellipsis } from "lucide-react";
+import { Bot, CircleDashed, Ellipsis, History } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
-import { cn } from "../lib/utils";
+import { cn, plural, runState } from "../lib/utils";
 import { useStore, type Place } from "../store";
 import type { Task } from "../types";
 import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, MenuLine } from "./LookMenu";
 import { Markdown } from "./Markdown";
+import { RunIcon, stateLabel } from "./RunHistory";
 import { GroupIcon } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
 
@@ -50,6 +51,7 @@ function placeAt(x: number, y: number, task: Task): Place | null {
 const card = "flex items-start gap-2 rounded-lg border bg-bg px-3 py-2.5 text-left";
 const title = "text-[13px] leading-[18px] font-medium text-fg";
 const notes = "mt-1 text-[12px] leading-[17px] text-fg-subtle";
+const marker = "flex items-center gap-1 text-[11px] leading-4 text-fg-subtle hover:text-fg";
 
 /** A task that was created and that nothing has worked on. Clicking it writes in it, dragging it moves it to another group. */
 export function TaskCard({ task }: { task: Task }) {
@@ -66,7 +68,10 @@ export function TaskCard({ task }: { task: Task }) {
 
   const open = (e: MouseEvent<HTMLElement>) => {
     if (endsDrag(e)) return;
-    edit({ type: "task", id: task.id, field: (e.target as HTMLElement).closest("[data-notes]") ? "notes" : "title" });
+    const on = e.target as HTMLElement;
+    if (on.closest("[data-prompt]")) return set({ promptOf: task.id });
+    if (on.closest("[data-runs]")) return set({ history: { taskId: task.id } });
+    edit({ type: "task", id: task.id, field: on.closest("[data-notes]") ? "notes" : "title" });
   };
   return (
     <div className="group/task relative">
@@ -84,6 +89,11 @@ export function TaskCard({ task }: { task: Task }) {
 }
 
 function TaskText({ task }: { task: Task }) {
+  const all = useStore((s) => s.runs);
+  const runs = all.filter((r) => r.taskId === task.id);
+  const expiry = useStore((s) => s.settings.runExpiryMinutes);
+  // The one it's waiting on: in progress, or to review.
+  const open = runs.find((r) => ["running", "review"].includes(runState(r, expiry)));
   return (
     <>
       <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
@@ -94,15 +104,31 @@ function TaskText({ task }: { task: Task }) {
             <Markdown text={task.notes} className={cn(notes, "line-clamp-3")} />
           </span>
         )}
+        {(task.agentPrompt || runs.length > 0) && (
+          <span className="mt-1.5 flex gap-3">
+            {task.agentPrompt && (
+              <span data-prompt className={marker}>
+                <Bot className="size-3.5" /> Agent prompt
+              </span>
+            )}
+            {runs.length > 0 && (
+              <span data-runs className={marker}>
+                {open ? <RunIcon run={open} /> : <History className="size-3.5" />}
+                {open ? stateLabel[runState(open, expiry)] : plural(runs.length, "run")}
+              </span>
+            )}
+          </span>
+        )}
       </span>
     </>
   );
 }
 
-/** The card with its title and details to write in. */
+/** The card with its title and details to write in, and the way to its agent prompt. */
 function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "notes"; fresh?: boolean }) {
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateTask);
+  const set = useStore((s) => s.set);
   const done = () => edit(null);
   return (
     <div data-card data-editor className={cn(card, "border-accent")}>
@@ -110,16 +136,22 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
       <div className="flex min-w-0 flex-1 flex-col">
         <Editable label="Task" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
         <Editable label="Details" value={task.notes ?? ""} multiline placeholder="Add details" focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
+        {/* The text keeps the focus until the dialog takes it, which saves it. By keyboard the menu leads there. */}
+        <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => set({ promptOf: task.id })} className={cn(marker, "mt-1.5 self-start", !task.agentPrompt && "text-fg-faint")}>
+          <Bot className="size-3.5" /> {task.agentPrompt ? "Agent prompt" : "Add agent prompt"}
+        </button>
       </div>
     </div>
   );
 }
 
-/** What a task can have done to it besides writing in it: the other way to move it, and deleting it. */
+/** What a task can have done to it besides writing in it: its agent prompt, its history, the other way to move it, and deleting it. */
 function TaskMenu({ task }: { task: Task }) {
   const areas = useStore((s) => s.areas);
   const update = useStore((s) => s.updateTask);
   const remove = useStore((s) => s.deleteTask);
+  const set = useStore((s) => s.set);
+  const hasRuns = useStore((s) => s.runs.some((r) => r.taskId === task.id));
   const groups = areas.filter((a) => a.spaceId === task.spaceId && a.id !== task.areaId);
   const item = "flex h-7 w-full items-center gap-2 rounded px-1.5 text-left hover:bg-bg-hover hover:text-fg";
   return (
@@ -135,6 +167,29 @@ function TaskMenu({ task }: { task: Task }) {
         };
         return (
           <>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                set({ promptOf: task.id });
+              }}
+              className={item}
+            >
+              <Bot className="size-3.5" />
+              {task.agentPrompt ? "Edit agent prompt" : "Add agent prompt"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                set({ history: { taskId: task.id } });
+              }}
+              className={item}
+            >
+              <History className="size-3.5" />
+              Run history
+            </button>
+            <MenuLine />
             {(groups.length > 0 || task.areaId) && (
               <>
                 <h3 className="px-1.5 pb-1 text-[11px] font-medium text-fg-faint">Move to</h3>
@@ -153,7 +208,7 @@ function TaskMenu({ task }: { task: Task }) {
                 <MenuLine />
               </>
             )}
-            <DeleteItem label="Delete task" warning="This can't be undone." onDelete={() => void remove(task.id)} />
+            <DeleteItem label="Delete task" warning={hasRuns ? "This also deletes its run history. It can't be undone." : "This can't be undone."} onDelete={() => void remove(task.id)} />
           </>
         );
       }}

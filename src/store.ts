@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, isTauri } from "./lib/api";
 import * as mock from "./mock";
-import type { Area, Editing, Focus, Item, Kind, LogEntry, Severity, Space, Task } from "./types";
+import type { ActionItem, Area, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, LinearConnection } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -29,6 +29,13 @@ interface State {
   areas: Area[];
   tasks: Task[];
   items: Item[];
+  /** Every time a task was done, the latest first. */
+  runs: Run[];
+  actionItems: ActionItem[];
+  /** Linear's teams, or with `null` that it isn't connected. Nothing while that isn't known. */
+  linear: LinearConnection | { teams: null } | { error: string } | null;
+  /** While a login waits for the browser to come back from Linear. */
+  linearWaiting: boolean;
   log: LogEntry[];
   /** Agents take a new task only while fewer items than this are unresolved. */
   limit: number;
@@ -45,6 +52,18 @@ interface State {
   logOpen: boolean;
   shortcutsOpen: boolean;
   editing: Editing | null;
+  /** The task whose agent prompt is open in its dialog. */
+  promptOf: string | null;
+  /** Set while the run history is open: of one task, or with `null` of all. It opens at a run, or at the latest. */
+  history: { taskId: string | null; runId?: string } | null;
+  settings: Settings;
+  /** What's due, while the list is open: the next first. */
+  due: Due | { error: string } | null;
+  dueOpen: boolean;
+  /** Set while Settings is open, at that part. */
+  settingsOf: SettingsSection | null;
+  /** Set while the action items are open: at one of them, or at the first. The title of a `fresh` one is there to be typed over. */
+  actionList: { id: string | null; fresh?: boolean } | null;
   /** Whether a task is being dragged, and where it would go if it were dropped now. */
   dragging: boolean;
   dropAt: Place | null;
@@ -81,14 +100,37 @@ interface State {
   updateArea: (id: string, change: Partial<Pick<Area, "name" | "icon" | "color">>) => Promise<void>;
   /** Takes its tasks along. */
   moveArea: (id: string, to: Slot) => Promise<void>;
-  updateTask: (id: string, change: Partial<Pick<Task, "spaceId" | "areaId" | "title" | "notes">>) => Promise<void>;
+  updateTask: (id: string, change: Partial<Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt">>) => Promise<void>;
   deleteSpace: (id: string) => Promise<void>;
   deleteArea: (id: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
+  createActionItem: () => Promise<void>;
+  loadDue: () => Promise<void>;
+  setDueOrder: (order: DueOrder) => Promise<void>;
+  setRunLimit: (limit: number) => Promise<void>;
+  setRunExpiry: (minutes: number) => Promise<void>;
+  /** Marks what came out of a run as looked at, which closes it, or not. */
+  setRunReviewed: (id: string, reviewed: boolean) => Promise<void>;
+  /** Puts the due tasks in this order, which makes it your own. */
+  arrangeDue: (ids: string[]) => Promise<void>;
+  /** Reads the runs again, after an agent started or handed in one. */
+  refreshRuns: () => Promise<void>;
+  /** Makes an action item of what an agent suggested. */
+  addSuggestion: (suggestion: Suggestion) => Promise<void>;
+  updateActionItem: (id: string, change: Partial<Pick<ActionItem, "title" | "description" | "priority">>) => Promise<void>;
+  setActionItemDone: (id: string, done: boolean) => Promise<void>;
+  deleteActionItem: (id: string) => Promise<void>;
+  loadLinear: () => Promise<void>;
+  /** These fail with what to say about it. */
+  connectLinear: (key: string) => Promise<void>;
+  loginLinear: () => Promise<void>;
+  cancelLinearLogin: () => void;
+  disconnectLinear: () => Promise<void>;
+  createTicket: (id: string, teamId: string) => Promise<void>;
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "promptOf" | "history" | "actionList" | "dueOpen" | "settingsOf" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -111,6 +153,7 @@ function withMoved(s: Pick<State, "areas" | "tasks">, id: string, { spaceId, bef
 
 let logId = 0;
 let itemId = mock.items.length;
+let runId = mock.runs.length;
 
 const entry = (who: LogEntry["who"], command: string, note?: string, session?: string): LogEntry => ({
   id: ++logId,
@@ -165,6 +208,12 @@ export function focusedSpace(s: Pick<State, "focus" | "items" | "areas">): strin
 
 const HOUR = 3_600_000;
 
+/** Which reading of the due tasks is the latest: one that comes back after a later one is dropped. */
+let dueAsked = 0;
+
+/** Counts logins to Linear, so that only the last one says how it went. */
+let linearLogins = 0;
+
 export const useStore = create<State>((set, get) => {
   /** What `save` made, or nothing once the board has said why. */
   const created = async <T,>(save: () => Promise<T>): Promise<T | null> => {
@@ -186,7 +235,7 @@ export const useStore = create<State>((set, get) => {
       return false;
     }
   };
-  const update = async <K extends "spaces" | "areas" | "tasks", Row extends State[K][number]>(key: K, id: string, change: Partial<Row>, save: (row: Row) => Promise<unknown>) => {
+  const update = async <K extends "spaces" | "areas" | "tasks" | "actionItems", Row extends State[K][number]>(key: K, id: string, change: Partial<Row>, save: (row: Row) => Promise<unknown>) => {
     const find = () => (get()[key] as Row[]).find((row) => row.id === id);
     const put = (part: Partial<Row>) => set((s) => ({ [key]: (s[key] as Row[]).map((row) => (row.id === id ? { ...row, ...part } : row)) }) as Partial<State>);
     const row = find();
@@ -211,6 +260,10 @@ export const useStore = create<State>((set, get) => {
   areas: [],
   tasks: [],
   items: hasAgents ? mock.items : [],
+  runs: [],
+  actionItems: [],
+  linear: null,
+  linearWaiting: false,
   log: [
     { ...entry("claude", "roshi task next", "Watch sessions that leave at the delivery step", "session 7f3a2"), at: Date.now() - 0.6 * HOUR },
     { ...entry("claude", "roshi task next", "Place 12 orders with different carts", "session 7f3a5"), at: Date.now() - 0.9 * HOUR },
@@ -229,6 +282,13 @@ export const useStore = create<State>((set, get) => {
   logOpen: false,
   shortcutsOpen: false,
   editing: null,
+  promptOf: null,
+  history: null,
+  actionList: null,
+  settings: { runLimit: 5, runExpiryMinutes: 240 },
+  due: null,
+  dueOpen: false,
+  settingsOf: null,
   dragging: false,
   dropAt: null,
   dropSlot: null,
@@ -249,7 +309,7 @@ export const useStore = create<State>((set, get) => {
     set((s) => {
       const now = Date.now();
       if (s.paused) return { now };
-      let items = s.items;
+      let { items, runs } = s;
       const log: LogEntry[] = [];
       const tasks = s.tasks.map((task) => {
         if (task.status !== "running" || !task.runner) return task;
@@ -272,6 +332,7 @@ export const useStore = create<State>((set, get) => {
         }
         if (done >= task.total) {
           log.push(entry(task.runner, "roshi done", task.title, session));
+          runs = runs.map((r) => (r.taskId === task.id && r.completedAt === null ? { ...r, completedAt: now, result: `Sample result. All ${task.total} ${task.unit} are done, and what was seen is on the board.` } : r));
           return { ...task, done: task.total, status: "done" as const };
         }
         if (done % 5 === 0) log.push(entry(task.runner, `roshi progress ${done}/${task.total}`, undefined, session));
@@ -287,6 +348,7 @@ export const useStore = create<State>((set, get) => {
           const next = tasks[waiting];
           tasks[waiting] = { ...next, status: "running" };
           log.push(entry(next.runner ?? "claude", "roshi task next", next.title, sessionOf(next)));
+          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], result: "", startedAt: now, completedAt: null, reviewedAt: null, artifacts: [], suggestions: [] }, ...runs];
         } else {
           holding = true;
           if (!s.holding) {
@@ -295,7 +357,7 @@ export const useStore = create<State>((set, get) => {
           }
         }
       }
-      return { now, items, tasks, holding, log: [...s.log, ...log].slice(-200) };
+      return { now, items, tasks, runs, holding, log: [...s.log, ...log].slice(-200) };
     }),
 
   focusBoard: () => set((s) => ({ focus: { type: "board" }, flight: s.flight + 1 })),
@@ -422,6 +484,7 @@ export const useStore = create<State>((set, get) => {
       areas: s.areas.filter((a) => a.spaceId !== id),
       tasks: s.tasks.filter((t) => t.spaceId !== id),
       items: s.items.filter((i) => spaceOfItem(s, i) !== id),
+      runs: s.runs.filter((r) => s.tasks.find((t) => t.id === r.taskId)?.spaceId !== id),
       ...(inFocus && { focus: { type: "board" } }),
     }));
     if (inFocus) get().focusBoard();
@@ -437,8 +500,129 @@ export const useStore = create<State>((set, get) => {
     }));
   },
   deleteTask: async (id) => {
-    if (await deleted(() => api.deleteTask(id))) set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }));
+    if (await deleted(() => api.deleteTask(id))) set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id), runs: s.runs.filter((r) => r.taskId !== id) }));
   },
+  loadDue: async () => {
+    const asked = ++dueAsked;
+    try {
+      const due = await api.dueTasks(get());
+      if (asked === dueAsked) set({ due });
+    } catch (e) {
+      if (asked === dueAsked) set({ due: { error: String(e) } });
+    }
+  },
+  setDueOrder: async (order) => {
+    const asked = ++dueAsked;
+    try {
+      const due = await api.setDueOrder(order, get());
+      if (asked === dueAsked) set({ due });
+    } catch (e) {
+      set({ saveError: `Couldn't change the order: ${e}` });
+    }
+  },
+  setRunLimit: async (runLimit) => {
+    const before = get().settings;
+    set({ settings: { ...before, runLimit } });
+    try {
+      const due = await api.setRunLimit(runLimit, get());
+      set({ due });
+    } catch (e) {
+      set({ settings: before, saveError: `Couldn't change how many runs may be open: ${e}` });
+    }
+  },
+  setRunExpiry: async (runExpiryMinutes) => {
+    const before = get().settings;
+    set({ settings: { ...before, runExpiryMinutes } });
+    try {
+      const due = await api.setRunExpiry(runExpiryMinutes, get());
+      set({ due });
+    } catch (e) {
+      set({ settings: before, saveError: `Couldn't change when runs expire: ${e}` });
+    }
+  },
+  setRunReviewed: async (id, reviewed) => {
+    const change = (reviewedAt: number | null) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, reviewedAt } : r)) }));
+    const before = get().runs.find((r) => r.id === id)?.reviewedAt ?? null;
+    change(reviewed ? Date.now() : null);
+    try {
+      await api.setRunReviewed(id, reviewed);
+    } catch (e) {
+      change(before);
+      set({ saveError: `Couldn't keep that: ${e}` });
+    }
+  },
+  arrangeDue: async (ids) => {
+    const before = get().due;
+    if (!before || "error" in before) return;
+    const asked = ++dueAsked;
+    const tasks = ids.map((id) => before.tasks.find((t) => t.taskId === id)!).map((t) => ({ ...t, explores: false }));
+    set({ due: { ...before, order: "manual", tasks } });
+    try {
+      const due = await api.arrangeDue(ids, get());
+      if (asked === dueAsked) set({ due });
+    } catch (e) {
+      if (asked === dueAsked) set({ due: before });
+      set({ saveError: `Couldn't keep that order: ${e}` });
+    }
+  },
+  refreshRuns: async () => {
+    try {
+      const { runs } = await api.loadBoard();
+      set({ runs });
+    } catch {
+      // The next change tries again.
+    }
+  },
+  createActionItem: async () => {
+    const item = await created(() => api.saveActionItem(null, { title: "New action item", description: "", priority: 0 }));
+    if (item) set((s) => ({ actionItems: [...s.actionItems, item], actionList: { id: item.id, fresh: true } }));
+  },
+  addSuggestion: async (suggestion) => {
+    const item = await created(() => api.addSuggestion(suggestion));
+    if (item) set((s) => ({ actionItems: [...s.actionItems, item] }));
+  },
+  updateActionItem: (id, change) => update("actionItems", id, change, (item) => api.saveActionItem(id, item)),
+  setActionItemDone: (id, done) => update("actionItems", id, { doneAt: done ? Date.now() : null }, () => api.setActionItemDone(id, done)),
+  deleteActionItem: async (id) => {
+    if (await deleted(() => api.deleteActionItem(id))) set((s) => ({ actionItems: s.actionItems.filter((item) => item.id !== id) }));
+  },
+  loadLinear: async () => {
+    try {
+      set({ linear: (await api.linearTeams()) ?? { teams: null } });
+    } catch (e) {
+      set({ linear: { error: String(e) } });
+    }
+  },
+  connectLinear: async (key) => set({ linear: await api.linearConnect(key) }),
+  loginLinear: async () => {
+    const login = ++linearLogins;
+    set({ linearWaiting: true });
+    try {
+      set({ linear: await api.linearLogin() });
+    } catch (e) {
+      // A cancelled one says nothing.
+      if (login === linearLogins) throw e;
+    } finally {
+      if (login === linearLogins) set({ linearWaiting: false });
+    }
+  },
+  cancelLinearLogin: () => {
+    linearLogins++;
+    set({ linearWaiting: false });
+    void api.linearLoginCancel();
+  },
+  disconnectLinear: async () => {
+    await api.linearDisconnect();
+    set({ linear: { teams: null } });
+  },
+  // In turn, so that the ticket says what was written last.
+  createTicket: (id, teamId) =>
+    inTurn(async () => {
+      const item = get().actionItems.find((a) => a.id === id);
+      if (!item) return;
+      const { ticket } = await api.createTicket(item, teamId);
+      set((s) => ({ actionItems: s.actionItems.map((a) => (a.id === id ? { ...a, ticket } : a)) }));
+    }),
   setLimit: (limit) => set({ limit: Math.max(1, Math.min(40, limit)) }),
   toggleSection: (id) => set((s) => ({ hiddenSections: { ...s.hiddenSections, [id]: !s.hiddenSections[id] } })),
   showAllSections: () => set({ hiddenSections: {} }),

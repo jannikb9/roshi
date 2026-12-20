@@ -1,11 +1,17 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { ActionItems } from "./components/ActionItems";
 import { AgentLog } from "./components/AgentLog";
 import { Board } from "./components/Board";
-import { ShortcutsDialog } from "./components/Dialogs";
+import { AgentPromptDialog, ShortcutsDialog } from "./components/Dialogs";
+import { DueTasks } from "./components/DueTasks";
 import { Inspector } from "./components/Inspector";
+import { RunHistory } from "./components/RunHistory";
+import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { isTauri } from "./lib/api";
 import { hasAgents, useStore } from "./store";
 
 /** How often the sample agents make progress. */
@@ -14,6 +20,7 @@ const TICK_MS = 2000;
 export default function App() {
   useEffect(() => void useStore.getState().load(), []);
   useAgents();
+  useAgentChanges();
   useShortcuts();
   const logOpen = useStore((s) => s.logOpen);
   const item = useStore((s) => (s.focus.type === "item" ? s.items.find((i) => i.id === (s.focus as { id: string }).id) : undefined));
@@ -35,6 +42,11 @@ export default function App() {
         </main>
       </div>
       <ShortcutsDialog />
+      <AgentPromptDialog />
+      <RunHistory />
+      <ActionItems />
+      <DueTasks />
+      <Settings />
     </TooltipPrimitive.Provider>
   );
 }
@@ -48,12 +60,33 @@ function useAgents() {
   }, []);
 }
 
+/** Shows what agents start and hand in with `roshi` while the app is open. */
+function useAgentChanges() {
+  useEffect(() => {
+    if (!isTauri) return;
+    const stops = [listen("board-changed", () => void useStore.getState().refreshRuns()), listen("open-settings", openSettings)];
+    return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
+  }, []);
+}
+
+/** In place of any other dialog, unless an agent prompt is being written. */
+function openSettings() {
+  const s = useStore.getState();
+  if (s.promptOf) return;
+  s.set({ settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, history: null, actionList: null, dueOpen: false });
+}
+
 /** Single keys, as in Piccolo: none while typing or with a dialog open, and none that something open has taken. */
 function useShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = useStore.getState();
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen) return;
+      // In the app the menu has ⌘, and this never sees it.
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        return openSettings();
+      }
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.promptOf || s.history || s.actionList || s.dueOpen || s.settingsOf) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;
@@ -74,6 +107,9 @@ function useShortcuts() {
         f: () => toggle("finding"),
         r: () => s.set({ showResolved: !s.showResolved }),
         l: () => hasAgents && s.set({ logOpen: !s.logOpen }),
+        a: () => s.set({ actionList: { id: null } }),
+        u: () => s.set({ dueOpen: true }),
+        h: () => s.set({ history: { taskId: null } }),
         t: () => void s.createTask(),
         g: () => void s.createArea(),
         s: () => void s.createSpace(),

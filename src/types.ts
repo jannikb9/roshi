@@ -41,6 +41,8 @@ export interface Task {
   title: string;
   /** Details for whoever does it. */
   notes?: string;
+  /** How an agent does it. The board only says whether there is one: it's read and written in its own dialog. */
+  agentPrompt?: string;
   /** Who runs it. Only sample tasks have one: how tasks run isn't decided yet. */
   runner?: Runner;
   /** `new` is all a task you create can be so far; the others are the sample's. */
@@ -50,6 +52,57 @@ export interface Task {
   /** What `done` and `total` count: "sessions", "charts", "flows". */
   unit: string;
   emits: Emit[];
+}
+
+/** One time an agent did a task. */
+export interface Run {
+  id: string;
+  taskId: string;
+  /** The model that did it, by its id. */
+  model: string;
+  /** What came out, in Markdown. Empty while it's in progress. */
+  result: string;
+  startedAt: number;
+  /** `null` while it's in progress. */
+  completedAt: number | null;
+  /** When you looked at what came out. Until then the run is open, and its task isn't due. */
+  reviewedAt: number | null;
+  /** The names of the files that came out with it: HTML so far, for results that are a small website. */
+  artifacts: string[];
+  suggestions: Suggestion[];
+}
+
+/** As Linear counts: 0 is none, then from urgent to low. */
+export type Priority = 0 | 1 | 2 | 3 | 4;
+
+/** An action item as the agent suggested it. It stays with its run as it is, whatever becomes of it. */
+export interface Suggestion {
+  id: string;
+  title: string;
+  description: string;
+  priority: Priority;
+}
+
+/** Something to do, much like a ticket in Linear, which it can be turned into. */
+export interface ActionItem extends Suggestion {
+  /** What it was made from, unless it was written by hand. */
+  suggestionId: string | null;
+  createdAt: number;
+  doneAt: number | null;
+  /** What it became in Linear: "ENG-123". */
+  ticket: { name: string; url: string } | null;
+}
+
+/** A team in Linear, which is where a ticket goes. */
+export interface Team {
+  id: string;
+  name: string;
+}
+
+/** Linear's teams, and whether Roshi gets in with a login in the browser or an API key. Only ever one. */
+export interface LinearConnection {
+  teams: Team[];
+  via: "login" | "key";
 }
 
 export interface Evidence {
@@ -105,3 +158,38 @@ export type Editing = { id: string; fresh?: boolean } & (
 );
 
 export type Focus = { type: "board" } | { type: "space"; id: string } | { type: "item"; id: string };
+
+/** How the due tasks are ordered. The next agent that asks gets the one on top. */
+export type DueOrder = "smart" | "manual" | "most-action-items" | "least-run" | "most-run";
+
+/** A task with an agent prompt and no run in progress, with what its place in the order is made of. */
+export interface DueTask {
+  taskId: string;
+  runs: number;
+  lastRunAt: number | null;
+  /** The action items that came of its runs' suggestions. */
+  actionItems: number;
+  /** On top in Smart order to try what hasn't run in a while, not for what it brought. */
+  explores: boolean;
+}
+
+/** What you set about agents and their runs. */
+export interface Settings {
+  /** How many runs may be open at once: in progress, or done and not yet reviewed. */
+  runLimit: number;
+  /** After how long a run in progress expires, and its task is due again. */
+  runExpiryMinutes: number;
+}
+
+export interface Due {
+  order: DueOrder;
+  /** How many of `tasks` are due: as many as more runs may be open. The others wait. */
+  slots: number;
+  /** The runs in progress and those to review. */
+  open: number;
+  /** Those with an agent prompt and no open run, the next first. */
+  tasks: DueTask[];
+}
+
+/** The parts of the Settings dialog. */
+export type SettingsSection = "general" | "integrations";

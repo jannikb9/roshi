@@ -1,15 +1,20 @@
 //! What's on the board: problem spaces, the groups in them, and the tasks in both. They live in a
 //! SQLite database in the app's data folder. A task always belongs to a problem space; its group
-//! is optional, so tasks can be written down first and grouped later.
+//! is optional, so tasks can be written down first and grouped later. Each time a task is done is a
+//! run, and the runs are its history. A run can suggest action items, which become real ones once
+//! they're added to the list.
 
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Must match `identifier` in tauri.conf.json: the database sits in the app's data folder.
 const APP_IDENTIFIER: &str = "dev.jb.roshi";
 const DB_FILE: &str = "roshi.db";
+
+const GONE: &str = "That action item is gone";
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -41,13 +46,88 @@ pub struct Task {
     pub group_id: Option<i64>,
     pub title: String,
     pub notes: String,
+    /// How an agent does it, or nothing.
+    pub agent_prompt: String,
+}
+
+/// One time an agent did a task. It's in progress until it's completed, which is when it gets its result.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: i64,
+    pub task_id: i64,
+    /// The model that did it, by its id.
+    pub model: String,
+    /// What came out, in Markdown. Empty while it's in progress.
+    pub result: String,
+    pub started_at: i64,
+    pub completed_at: Option<i64>,
+    /// When you looked at what came out. Until then the run is open, and its task isn't due.
+    pub reviewed_at: Option<i64>,
+    /// The names of the files that came out with it. The app loads each from `artifact::SCHEME` when it's shown.
+    pub artifacts: Vec<String>,
+    pub suggestions: Vec<Suggestion>,
+}
+
+/// A file that a run made. So far that's HTML, for results that are a small website.
+#[derive(Debug, Deserialize)]
+pub struct Artifact {
+    pub name: String,
+    pub content: String,
+}
+
+/// An action item as the agent suggested it. It stays with its run as it is, whatever becomes of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Suggestion {
+    pub id: i64,
+    pub title: String,
+    pub description: String,
+    pub priority: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewSuggestion {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub priority: i64,
+}
+
+/// Something to do, much like a ticket in Linear, which it can be turned into.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionItem {
+    pub id: i64,
+    /// What it was made from, unless it was written by hand or the run is gone.
+    pub suggestion_id: Option<i64>,
+    pub title: String,
+    pub description: String,
+    /// As Linear counts: 0 is none, then 1 to 4 from urgent to low.
+    pub priority: i64,
+    pub created_at: i64,
+    pub done_at: Option<i64>,
+    pub ticket: Option<Ticket>,
+}
+
+/// The ticket in Linear that an action item became.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ticket {
+    /// As people call it: "ENG-123".
+    pub name: String,
+    pub url: String,
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Board {
     pub spaces: Vec<Space>,
     pub groups: Vec<Group>,
     pub tasks: Vec<Task>,
+    /// The latest first.
+    pub runs: Vec<Run>,
+    pub action_items: Vec<ActionItem>,
+    pub settings: crate::due::Settings,
 }
 
 fn space_from_row(row: &Row) -> rusqlite::Result<Space> {
@@ -58,27 +138,63 @@ fn group_from_row(row: &Row) -> rusqlite::Result<Group> {
     Ok(Group { id: row.get("id")?, space_id: row.get("space_id")?, name: row.get("name")?, icon: row.get("icon")?, color: row.get("color")? })
 }
 
-fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
+pub(crate) fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     Ok(Task {
         id: row.get("id")?,
         space_id: row.get("space_id")?,
         group_id: row.get("group_id")?,
         title: row.get("title")?,
         notes: row.get("notes")?,
+        agent_prompt: row.get("agent_prompt")?,
     })
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn run_from_row(row: &Row) -> rusqlite::Result<Run> {
+    Ok(Run {
+        id: row.get("id")?,
+        task_id: row.get("task_id")?,
+        model: row.get("model")?,
+        result: row.get("result")?,
+        started_at: row.get("started_at")?,
+        completed_at: row.get("completed_at")?,
+        reviewed_at: row.get("reviewed_at")?,
+        artifacts: vec![],
+        suggestions: vec![],
+    })
+}
+
+fn suggestion_from_row(row: &Row) -> rusqlite::Result<Suggestion> {
+    Ok(Suggestion { id: row.get("id")?, title: row.get("title")?, description: row.get("description")?, priority: row.get("priority")? })
+}
+
+fn action_item_from_row(row: &Row) -> rusqlite::Result<ActionItem> {
+    let ticket = match (row.get("ticket_name")?, row.get("ticket_url")?) {
+        (Some(name), Some(url)) => Some(Ticket { name, url }),
+        _ => None,
+    };
+    Ok(ActionItem {
+        id: row.get("id")?,
+        suggestion_id: row.get("suggestion_id")?,
+        title: row.get("title")?,
+        description: row.get("description")?,
+        priority: row.get("priority")?,
+        created_at: row.get("created_at")?,
+        done_at: row.get("done_at")?,
+        ticket,
+    })
+}
+
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-fn sql<T>(result: rusqlite::Result<T>) -> Result<T> {
+pub(crate) fn sql<T>(result: rusqlite::Result<T>) -> Result<T> {
     result.map_err(|e| format!("Roshi's database: {e}"))
 }
 
 /// Where the app keeps its data. `ROSHI_DATA_DIR` moves it, to try the app without touching the
 /// real data.
-fn db_path() -> PathBuf {
+pub fn db_path() -> PathBuf {
     std::env::var_os("ROSHI_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::data_dir().unwrap_or_else(std::env::temp_dir).join(APP_IDENTIFIER))
@@ -86,7 +202,7 @@ fn db_path() -> PathBuf {
 }
 
 /// `text` without surrounding blanks, which can't be all there is to it.
-fn required(text: &str, what: &str) -> Result<String> {
+pub(crate) fn required(text: &str, what: &str) -> Result<String> {
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("{what} can't be empty"));
@@ -94,16 +210,46 @@ fn required(text: &str, what: &str) -> Result<String> {
     Ok(text.to_string())
 }
 
+fn priority(priority: i64) -> Result<i64> {
+    if !(0..=4).contains(&priority) {
+        return Err(format!("{priority} isn't a priority: 0 is none, 1 urgent, 2 high, 3 medium and 4 low"));
+    }
+    Ok(priority)
+}
+
+/// The name of an artifact, which is a file's and no path: an artifact is found by it next to the run's others.
+fn artifact_name(name: &str) -> Result<String> {
+    let name = required(name, "An artifact's name")?;
+    if name.contains(['/', '\\']) {
+        return Err(format!("“{name}” can't be an artifact's name: it's a path"));
+    }
+    if !name.to_lowercase().ends_with(".html") {
+        return Err(format!("“{name}” can't be an artifact: only .html files can so far"));
+    }
+    Ok(name)
+}
+
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 2] = [
+const UPGRADES: [&str; 5] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
     // Where a group comes among those of its problem space: so far, as they were created.
     "ALTER TABLE task_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
     UPDATE task_groups SET position = id;",
+    "ALTER TABLE tasks ADD COLUMN agent_prompt TEXT NOT NULL DEFAULT '';",
+    // Where a task comes among the due ones when you order them yourself: so far, as they were created.
+    "ALTER TABLE tasks ADD COLUMN due_position INTEGER NOT NULL DEFAULT 0;
+    UPDATE tasks SET due_position = id;
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    // What was done before runs were reviewed counts as reviewed, so that it doesn't hold up agents.
+    "ALTER TABLE runs ADD COLUMN reviewed_at INTEGER;
+    UPDATE runs SET reviewed_at = completed_at;",
 ];
+
+/// After the others, in the order of the due tasks as you arrange them.
+const LAST: &str = "(SELECT COALESCE(MAX(due_position), 0) + 1 FROM tasks)";
 
 fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
     let done = || conn.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0));
@@ -120,8 +266,21 @@ fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// `Store::start_run`, in a transaction that's already open.
+pub(crate) fn begin_run(conn: &Connection, task_id: i64, model: &str) -> Result<Run> {
+    let model = required(model, "The model")?;
+    let started = conn.query_row(
+        "INSERT INTO runs (task_id, model, started_at) SELECT id, ?2, ?3 FROM tasks WHERE id = ?1 RETURNING *",
+        params![task_id, model, now_ms()],
+        run_from_row,
+    );
+    let run = sql(started.optional())?.ok_or("That task is gone")?;
+    sql(conn.execute(&format!("UPDATE tasks SET due_position = {LAST} WHERE id = ?1"), [task_id]))?;
+    Ok(run)
+}
+
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Store {
@@ -156,6 +315,39 @@ impl Store {
                 title TEXT NOT NULL,
                 notes TEXT NOT NULL,
                 created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS runs (
+                id INTEGER PRIMARY KEY,
+                task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+                model TEXT NOT NULL,
+                result TEXT NOT NULL DEFAULT '',
+                started_at INTEGER NOT NULL,
+                completed_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS artifacts (
+                id INTEGER PRIMARY KEY,
+                run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                UNIQUE (run_id, name)
+            );
+            CREATE TABLE IF NOT EXISTS suggestions (
+                id INTEGER PRIMARY KEY,
+                run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                priority INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS action_items (
+                id INTEGER PRIMARY KEY,
+                suggestion_id INTEGER UNIQUE REFERENCES suggestions (id) ON DELETE SET NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                priority INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                done_at INTEGER,
+                ticket_name TEXT,
+                ticket_url TEXT
             );",
         ))?;
         sql(upgrade(&conn))?;
@@ -169,10 +361,29 @@ impl Store {
             let rows = sql(stmt.query_map([], from_row))?;
             sql(rows.collect())
         }
+        // Without what's in them, which can be a lot.
+        let mut names: HashMap<i64, Vec<String>> = HashMap::new();
+        let mut stmt = sql(self.conn.prepare("SELECT run_id, name FROM artifacts ORDER BY id"))?;
+        for row in sql(stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))))? {
+            let (run, name) = sql(row)?;
+            names.entry(run).or_default().push(name);
+        }
+        let mut suggested: HashMap<i64, Vec<Suggestion>> = HashMap::new();
+        for (run, suggestion) in all(&self.conn, "suggestions", "id", |row| Ok((row.get("run_id")?, suggestion_from_row(row)?)))? {
+            suggested.entry(run).or_default().push(suggestion);
+        }
+        let mut runs = all(&self.conn, "runs", "id DESC", run_from_row)?;
+        for run in &mut runs {
+            run.artifacts = names.remove(&run.id).unwrap_or_default();
+            run.suggestions = suggested.remove(&run.id).unwrap_or_default();
+        }
         Ok(Board {
+            runs,
+            action_items: all(&self.conn, "action_items", "id", action_item_from_row)?,
             spaces: all(&self.conn, "spaces", "id", space_from_row)?,
             groups: all(&self.conn, "task_groups", "position, id", group_from_row)?,
             tasks: all(&self.conn, "tasks", "id", task_from_row)?,
+            settings: self.settings()?,
         })
     }
 
@@ -238,8 +449,8 @@ impl Store {
     }
 
     /// Creates a task, or changes or moves the one with `id`.
-    pub fn save_task(&self, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: &str, notes: &str) -> Result<Task> {
-        let (title, notes) = (required(title, "The task")?, notes.trim());
+    pub fn save_task(&self, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: &str, notes: &str, agent_prompt: &str) -> Result<Task> {
+        let (title, notes, agent_prompt) = (required(title, "The task")?, notes.trim(), agent_prompt.trim());
         if let Some(group) = group_id {
             let of: Option<i64> =
                 sql(self.conn.query_row("SELECT space_id FROM task_groups WHERE id = ?1", [group], |r| r.get(0)).optional())?;
@@ -248,18 +459,144 @@ impl Store {
             }
         }
         let saved = match id {
+            // A task that gets its agent prompt only now becomes due after the others.
             Some(id) => self.conn.query_row(
-                "UPDATE tasks SET space_id = ?2, group_id = ?3, title = ?4, notes = ?5 WHERE id = ?1 RETURNING *",
-                params![id, space_id, group_id, title, notes],
+                &format!(
+                    "UPDATE tasks SET space_id = ?2, group_id = ?3, title = ?4, notes = ?5, agent_prompt = ?6,
+                    due_position = CASE WHEN agent_prompt = '' AND ?6 <> '' THEN {LAST} ELSE due_position END WHERE id = ?1 RETURNING *"
+                ),
+                params![id, space_id, group_id, title, notes, agent_prompt],
                 task_from_row,
             ),
             None => self.conn.query_row(
-                "INSERT INTO tasks (space_id, group_id, title, notes, created_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *",
-                params![space_id, group_id, title, notes, now_ms()],
+                &format!("INSERT INTO tasks (space_id, group_id, title, notes, agent_prompt, created_at, due_position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, {LAST}) RETURNING *"),
+                params![space_id, group_id, title, notes, agent_prompt, now_ms()],
                 task_from_row,
             ),
         };
         sql(saved.optional())?.ok_or_else(|| "That task is gone".into())
+    }
+
+    /// Starts a run of a task by `model`. Among the due tasks in your own order, it then comes last, as
+    /// in a queue: otherwise the one on top would be run again and again.
+    pub fn start_run(&self, task_id: i64, model: &str) -> Result<Run> {
+        let tx = sql(self.conn.unchecked_transaction())?;
+        let run = begin_run(&tx, task_id, model)?;
+        sql(tx.commit())?;
+        Ok(run)
+    }
+
+    /// Completes a run with what came out of it: all of it, or nothing if any of it can't be kept.
+    pub fn complete_run(&self, id: i64, result: &str, artifacts: &[Artifact], suggestions: &[NewSuggestion]) -> Result<Run> {
+        let result = required(result, "The result")?;
+        // Dropped without a commit, it undoes everything.
+        let tx = sql(self.conn.unchecked_transaction())?;
+        let completed = tx.query_row(
+            "UPDATE runs SET result = ?2, completed_at = ?3 WHERE id = ?1 AND completed_at IS NULL RETURNING *",
+            params![id, result, now_ms()],
+            run_from_row,
+        );
+        let mut run = sql(completed.optional())?.ok_or("That run is gone or already completed")?;
+        for Artifact { name, content } in artifacts {
+            let name = artifact_name(name)?;
+            sql(tx.execute("INSERT INTO artifacts (run_id, name, content) VALUES (?1, ?2, ?3)", params![id, name, content]))?;
+            run.artifacts.push(name);
+        }
+        for new in suggestions {
+            run.suggestions.push(sql(tx.query_row(
+                "INSERT INTO suggestions (run_id, title, description, priority) VALUES (?1, ?2, ?3, ?4) RETURNING *",
+                params![id, required(&new.title, "An action item's title")?, new.description.trim(), priority(new.priority)?],
+                suggestion_from_row,
+            ))?);
+        }
+        sql(tx.commit())?;
+        Ok(run)
+    }
+
+    /// Marks what came out of a run as looked at, or not. A run in progress has nothing to look at yet.
+    pub fn set_run_reviewed(&self, id: i64, reviewed: bool) -> Result<Run> {
+        let reviewed = sql(self
+            .conn
+            .query_row(
+                "UPDATE runs SET reviewed_at = ?2 WHERE id = ?1 AND completed_at IS NOT NULL RETURNING *",
+                params![id, reviewed.then(now_ms)],
+                run_from_row,
+            )
+            .optional())?;
+        let mut run = reviewed.ok_or("That run is gone or still in progress")?;
+        // What it's shown with stays as it was.
+        let mut stmt = sql(self.conn.prepare("SELECT name FROM artifacts WHERE run_id = ?1 ORDER BY id"))?;
+        run.artifacts = sql(sql(stmt.query_map([id], |r| r.get(0)))?.collect())?;
+        let mut stmt = sql(self.conn.prepare("SELECT * FROM suggestions WHERE run_id = ?1 ORDER BY id"))?;
+        run.suggestions = sql(sql(stmt.query_map([id], suggestion_from_row))?.collect())?;
+        Ok(run)
+    }
+
+    /// What's in one of a run's artifacts, if it has it.
+    pub fn artifact(&self, run_id: i64, name: &str) -> Result<Option<String>> {
+        sql(self
+            .conn
+            .query_row("SELECT content FROM artifacts WHERE run_id = ?1 AND name = ?2", params![run_id, name], |r| r.get(0))
+            .optional())
+    }
+
+    /// Creates an action item, or changes the one with `id`.
+    pub fn save_action_item(&self, id: Option<i64>, title: &str, description: &str, of: i64) -> Result<ActionItem> {
+        let (title, description, priority) = (required(title, "The title")?, description.trim(), priority(of)?);
+        let saved = match id {
+            Some(id) => self.conn.query_row(
+                "UPDATE action_items SET title = ?2, description = ?3, priority = ?4 WHERE id = ?1 RETURNING *",
+                params![id, title, description, priority],
+                action_item_from_row,
+            ),
+            None => self.conn.query_row(
+                "INSERT INTO action_items (title, description, priority, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING *",
+                params![title, description, priority, now_ms()],
+                action_item_from_row,
+            ),
+        };
+        sql(saved.optional())?.ok_or_else(|| GONE.into())
+    }
+
+    /// Makes an action item of a suggestion, which can be done once.
+    pub fn add_suggestion(&self, id: i64) -> Result<ActionItem> {
+        let added = self.conn.query_row(
+            "INSERT INTO action_items (suggestion_id, title, description, priority, created_at)
+            SELECT id, title, description, priority, ?2 FROM suggestions WHERE id = ?1
+            ON CONFLICT (suggestion_id) DO NOTHING RETURNING *",
+            params![id, now_ms()],
+            action_item_from_row,
+        );
+        sql(added.optional())?.ok_or_else(|| "That suggestion is gone or already an action item".into())
+    }
+
+    pub fn set_action_item_done(&self, id: i64, done: bool) -> Result<ActionItem> {
+        let saved = self.conn.query_row(
+            "UPDATE action_items SET done_at = ?2 WHERE id = ?1 RETURNING *",
+            params![id, done.then(now_ms)],
+            action_item_from_row,
+        );
+        sql(saved.optional())?.ok_or_else(|| GONE.into())
+    }
+
+    pub fn action_item(&self, id: i64) -> Result<ActionItem> {
+        let found = self.conn.query_row("SELECT * FROM action_items WHERE id = ?1", [id], action_item_from_row);
+        sql(found.optional())?.ok_or_else(|| GONE.into())
+    }
+
+    /// Keeps which ticket an action item became.
+    pub fn set_ticket(&self, id: i64, ticket: &Ticket) -> Result<ActionItem> {
+        let saved = self.conn.query_row(
+            "UPDATE action_items SET ticket_name = ?2, ticket_url = ?3 WHERE id = ?1 RETURNING *",
+            params![id, ticket.name, ticket.url],
+            action_item_from_row,
+        );
+        sql(saved.optional())?.ok_or_else(|| GONE.into())
+    }
+
+    /// Deletes an action item. What it was made from stays a suggestion, which can be added again.
+    pub fn delete_action_item(&self, id: i64) -> Result<()> {
+        sql(self.conn.execute("DELETE FROM action_items WHERE id = ?1", [id])).map(|_| ())
     }
 
     /// Deletes a problem space with its groups and tasks.
@@ -280,8 +617,28 @@ impl Store {
 // ---------------------------------------------------------------------------------------------
 // Tauri commands
 
+/// Tells the app when its data changes from outside, as when an agent hands in a run with `roshi`.
+/// The app's own changes count too, which only makes it read again what it has.
+pub fn watch(app: tauri::AppHandle) {
+    use tauri::Emitter;
+    std::thread::spawn(move || {
+        let Ok(store) = Store::open() else { return };
+        // It changes when another connection writes.
+        let version = || store.conn.pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0)).ok();
+        let mut seen = version();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let now = version();
+            if now != seen {
+                seen = now;
+                let _ = app.emit("board-changed", ());
+            }
+        }
+    });
+}
+
 /// Runs database work off the main thread.
-async fn with_store<T: Send + 'static>(f: impl FnOnce(Store) -> Result<T> + Send + 'static) -> Result<T> {
+pub async fn with_store<T: Send + 'static>(f: impl FnOnce(Store) -> Result<T> + Send + 'static) -> Result<T> {
     tauri::async_runtime::spawn_blocking(move || f(Store::open()?)).await.map_err(|e| e.to_string())?
 }
 
@@ -316,13 +673,48 @@ pub async fn delete_group(id: i64) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn save_task(id: Option<i64>, space_id: i64, group_id: Option<i64>, title: String, notes: String) -> Result<Task> {
-    with_store(move |s| s.save_task(id, space_id, group_id, &title, &notes)).await
+pub async fn save_task(id: Option<i64>, space_id: i64, group_id: Option<i64>, title: String, notes: String, agent_prompt: String) -> Result<Task> {
+    with_store(move |s| s.save_task(id, space_id, group_id, &title, &notes, &agent_prompt)).await
 }
 
 #[tauri::command]
 pub async fn delete_task(id: i64) -> Result<()> {
     with_store(move |s| s.delete_task(id)).await
+}
+
+#[tauri::command]
+pub async fn start_run(task_id: i64, model: String) -> Result<Run> {
+    with_store(move |s| s.start_run(task_id, &model)).await
+}
+
+#[tauri::command]
+pub async fn complete_run(id: i64, result: String, artifacts: Vec<Artifact>, suggestions: Vec<NewSuggestion>) -> Result<Run> {
+    with_store(move |s| s.complete_run(id, &result, &artifacts, &suggestions)).await
+}
+
+#[tauri::command]
+pub async fn set_run_reviewed(id: i64, reviewed: bool) -> Result<Run> {
+    with_store(move |s| s.set_run_reviewed(id, reviewed)).await
+}
+
+#[tauri::command]
+pub async fn save_action_item(id: Option<i64>, title: String, description: String, priority: i64) -> Result<ActionItem> {
+    with_store(move |s| s.save_action_item(id, &title, &description, priority)).await
+}
+
+#[tauri::command]
+pub async fn add_suggestion(id: i64) -> Result<ActionItem> {
+    with_store(move |s| s.add_suggestion(id)).await
+}
+
+#[tauri::command]
+pub async fn set_action_item_done(id: i64, done: bool) -> Result<ActionItem> {
+    with_store(move |s| s.set_action_item_done(id, done)).await
+}
+
+#[tauri::command]
+pub async fn delete_action_item(id: i64) -> Result<()> {
+    with_store(move |s| s.delete_action_item(id)).await
 }
 
 #[cfg(test)]
@@ -342,10 +734,10 @@ mod tests {
         let space = store.save_space(None, " Checkout ", "Why do people leave?", "gray").unwrap();
         assert_eq!(space.name, "Checkout");
         let group = store.save_group(None, space.id, "Sessions", "layers", "gray").unwrap();
-        let task = store.save_task(None, space.id, None, "Watch 20 sessions", "").unwrap();
+        let task = store.save_task(None, space.id, None, "Watch 20 sessions", "", "").unwrap();
         // Written down first, grouped later.
         assert_eq!(task.group_id, None);
-        store.save_task(Some(task.id), space.id, Some(group.id), "Watch 30 sessions", "First orders only").unwrap();
+        store.save_task(Some(task.id), space.id, Some(group.id), "Watch 30 sessions", "First orders only", " Open the recordings\n\nThen count. ").unwrap();
         store.save_space(Some(space.id), "Payment", "", "pink").unwrap();
         store.save_group(Some(group.id), space.id, "Recordings", "video", "blue").unwrap();
         drop(store);
@@ -355,6 +747,7 @@ mod tests {
         assert_eq!((board.spaces[0].color.as_str(), board.groups[0].icon.as_str(), board.groups[0].color.as_str()), ("pink", "video", "blue"));
         let saved = &board.tasks[0];
         assert_eq!((saved.group_id, saved.title.as_str(), saved.notes.as_str()), (Some(group.id), "Watch 30 sessions", "First orders only"));
+        assert_eq!(saved.agent_prompt, "Open the recordings\n\nThen count.");
         assert_eq!(board.tasks.len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -365,10 +758,10 @@ mod tests {
         assert!(store.save_space(None, "  ", "", "gray").is_err());
         let (a, b) = (store.save_space(None, "A", "", "gray").unwrap(), store.save_space(None, "B", "", "gray").unwrap());
         let group = store.save_group(None, b.id, "In B", "layers", "gray").unwrap();
-        assert!(store.save_task(None, a.id, Some(group.id), "x", "").is_err());
-        assert!(store.save_task(None, a.id, None, " ", "").is_err());
+        assert!(store.save_task(None, a.id, Some(group.id), "x", "", "").is_err());
+        assert!(store.save_task(None, a.id, None, " ", "", "").is_err());
         assert!(store.save_group(None, 999, "Nowhere", "layers", "gray").is_err());
-        assert!(store.save_task(Some(999), a.id, None, "Gone", "").is_err());
+        assert!(store.save_task(Some(999), a.id, None, "Gone", "", "").is_err());
         assert!(store.board().unwrap().tasks.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -400,7 +793,7 @@ mod tests {
         let board = Store::open_at(&path).unwrap().board().unwrap();
         assert_eq!(board.spaces, [Space { id: 1, name: "Activation".into(), question: "Why?".into(), color: "gray".into() }]);
         assert_eq!(board.groups, [Group { id: 1, space_id: 1, name: "Sessions".into(), icon: "layers".into(), color: "gray".into() }]);
-        assert_eq!((board.tasks.len(), board.tasks[0].group_id, board.tasks[0].notes.as_str()), (1, Some(1), "Ten"));
+        assert_eq!((board.tasks.len(), board.tasks[0].group_id, board.tasks[0].notes.as_str(), board.tasks[0].agent_prompt.as_str()), (1, Some(1), "Ten", ""));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -410,7 +803,7 @@ mod tests {
         let (a, b) = (store.save_space(None, "A", "", "gray").unwrap().id, store.save_space(None, "B", "", "gray").unwrap().id);
         let group = |space, name| store.save_group(None, space, name, "layers", "gray").unwrap().id;
         let (one, two, three, other) = (group(a, "1"), group(a, "2"), group(a, "3"), group(b, "4"));
-        let task = store.save_task(None, a, Some(three), "In 3", "").unwrap().id;
+        let task = store.save_task(None, a, Some(three), "In 3", "", "").unwrap().id;
         let order = |space| store.board().unwrap().groups.iter().filter(|g| g.space_id == space).map(|g| g.id).collect::<Vec<_>>();
 
         store.move_group(three, a, Some(one)).unwrap();
@@ -441,7 +834,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; ALTER TABLE runs DROP COLUMN reviewed_at; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
@@ -454,14 +847,95 @@ mod tests {
         let space = store.save_space(None, "A", "", "gray").unwrap();
         let other = store.save_space(None, "B", "", "gray").unwrap();
         let group = store.save_group(None, space.id, "G", "layers", "gray").unwrap();
-        store.save_task(None, space.id, Some(group.id), "One", "").unwrap();
-        let kept = store.save_task(None, other.id, None, "Two", "").unwrap();
+        store.save_task(None, space.id, Some(group.id), "One", "", "").unwrap();
+        let kept = store.save_task(None, other.id, None, "Two", "", "").unwrap();
         store.delete_group(group.id).unwrap();
         let board = store.board().unwrap();
         assert!(board.groups.is_empty());
         assert_eq!((board.tasks.len(), board.tasks[0].group_id), (2, None));
         store.delete_space(space.id).unwrap();
         assert_eq!(store.board().unwrap().tasks, [kept]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_run_is_in_progress_until_it_has_a_result() {
+        let (dir, store) = fixture("runs");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
+        let html = |name: &str| Artifact { name: name.into(), content: format!("<h1>{name}</h1>") };
+
+        let first = store.start_run(task, "claude-opus-5-5").unwrap();
+        assert_eq!((first.task_id, first.model.as_str(), first.result.as_str(), first.completed_at), (task, "claude-opus-5-5", "", None));
+        let second = store.start_run(task, "claude-haiku-5-5").unwrap();
+        let done = store.complete_run(first.id, " 12 of 40 ", &[html("index.html"), html("By day.html")], &[]).unwrap();
+        assert!(done.completed_at.unwrap() >= done.started_at);
+        assert_eq!((done.result.as_str(), done.artifacts.as_slice()), ("12 of 40", ["index.html".to_string(), "By day.html".to_string()].as_slice()));
+        // The latest first, as they were left.
+        assert_eq!(store.board().unwrap().runs, [second.clone(), done]);
+        assert_eq!(store.artifact(first.id, "By day.html").unwrap().unwrap(), "<h1>By day.html</h1>");
+        assert_eq!(store.artifact(second.id, "index.html").unwrap(), None);
+
+        // What can't be kept as a whole leaves the run in progress.
+        assert!(store.complete_run(first.id, "Again", &[], &[]).is_err());
+        assert!(store.complete_run(second.id, " ", &[], &[]).is_err());
+        for bad in [vec![html("index.html"), html("index.html")], vec![html("../index.html")], vec![html("notes.txt")]] {
+            assert!(store.complete_run(second.id, "Done", &bad, &[]).is_err());
+        }
+        assert_eq!(store.board().unwrap().runs[0], second);
+        assert!(store.start_run(999, "claude-opus-5-5").is_err());
+        assert!(store.start_run(task, " ").is_err());
+
+        // A task takes its history along.
+        store.delete_task(task).unwrap();
+        assert!(store.board().unwrap().runs.is_empty());
+        assert_eq!(store.artifact(first.id, "index.html").unwrap(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_suggestion_becomes_an_action_item_once() {
+        let (dir, store) = fixture("actions");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
+        let new = |title: &str, priority| NewSuggestion { title: title.into(), description: " Why ".into(), priority };
+
+        // All of a run's suggestions are kept, or it stays in progress.
+        let run = store.start_run(task, "claude-opus-5-5").unwrap().id;
+        assert!(store.complete_run(run, "Done", &[], &[new("Fix it", 1), new("Not a priority", 5)]).is_err());
+        assert!(store.complete_run(run, "Done", &[], &[new(" ", 1)]).is_err());
+        let run = store.complete_run(run, "Done", &[], &[new("Fix it", 1), new("Look again", 0)]).unwrap();
+        assert_eq!(store.board().unwrap().runs, [run.clone()]);
+        let suggestion = &run.suggestions[0];
+        assert_eq!((suggestion.title.as_str(), suggestion.description.as_str(), suggestion.priority), ("Fix it", "Why", 1));
+
+        let item = store.add_suggestion(suggestion.id).unwrap();
+        assert_eq!((item.suggestion_id, item.title.as_str(), item.priority, item.done_at, &item.ticket), (Some(suggestion.id), "Fix it", 1, None, &None));
+        assert!(store.add_suggestion(suggestion.id).is_err());
+        assert!(store.add_suggestion(999).is_err());
+
+        // Changing it leaves the suggestion as the agent wrote it.
+        store.save_action_item(Some(item.id), "Fix it now", "", 2).unwrap();
+        assert!(store.set_action_item_done(item.id, true).unwrap().done_at.is_some());
+        assert_eq!(store.set_action_item_done(item.id, false).unwrap().done_at, None);
+        let ticket = Ticket { name: "ENG-1".into(), url: "https://linear.app/x/issue/ENG-1".into() };
+        let item = store.set_ticket(item.id, &ticket).unwrap();
+        assert_eq!((item.title.as_str(), item.priority, item.ticket.as_ref()), ("Fix it now", 2, Some(&ticket)));
+        let board = store.board().unwrap();
+        assert_eq!((board.runs, board.action_items), (vec![run.clone()], vec![item.clone()]));
+
+        // Deleted, it can be added again.
+        store.delete_action_item(item.id).unwrap();
+        let again = store.add_suggestion(suggestion.id).unwrap();
+        assert_eq!((again.title.as_str(), &again.ticket), ("Fix it", &None));
+        let by_hand = store.save_action_item(None, "By hand", "", 0).unwrap();
+        assert!(store.save_action_item(None, " ", "", 0).is_err());
+        assert!(store.save_action_item(None, "x", "", -1).is_err());
+        assert!(store.save_action_item(Some(999), "x", "", 0).is_err());
+
+        // What's to be done outlives the task it came from.
+        store.delete_task(task).unwrap();
+        assert_eq!(store.board().unwrap().action_items, [ActionItem { suggestion_id: None, ..again }, by_hand]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

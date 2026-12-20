@@ -2,7 +2,8 @@
  * Sample data for a plain browser: an invented online shop's board as it might look mid-week, and what the running and waiting
  * tasks will report as they go (see `tick` in store.ts). Nothing here is measured.
  */
-import type { Area, Emit, Evidence, Item, Space, Task } from "./types";
+import { runState } from "./lib/utils";
+import type { ActionItem, Area, Due, DueOrder, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team } from "./types";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -171,7 +172,71 @@ const sampleTasks = [
   task("t14", "search-product", "Search for 9 products by what they look like", "claude", "queued", [0, 9, "searches"]),
 ];
 
-export const tasks: Task[] = sampleTasks.map((task) => ({ ...task, spaceId: areas.find((a) => a.id === task.areaId)!.spaceId }));
+// Two have no agent prompt, so that they're never due.
+export const tasks: Task[] = sampleTasks.map((task) => ({
+  ...task,
+  spaceId: areas.find((a) => a.id === task.areaId)!.spaceId,
+  agentPrompt: ["t13", "t14"].includes(task.id) ? "" : `Sample prompt: ${task.title.toLowerCase()}.`,
+}));
+
+/** The model each runner of the sample uses. */
+export const modelOf = { claude: "claude-opus-5-5", haiku: "claude-haiku-5-5" } as const;
+
+const run = (id: string, taskId: string, startedAgo: number, took: number | null, result = "", artifacts: string[] = [], suggestions: Suggestion[] = []): Run => ({
+  id,
+  taskId,
+  model: modelOf[tasks.find((t) => t.id === taskId)!.runner!],
+  result,
+  startedAt: start - startedAgo,
+  completedAt: took === null ? null : start - startedAgo + took,
+  // One is still to review.
+  reviewedAt: took === null || id === "r7" ? null : start - startedAgo + took,
+  artifacts,
+  suggestions,
+});
+
+/** The latest first. */
+export const runs: Run[] = [
+  run("r9", "t2", 35 * MIN, null),
+  run("r8", "t5", 54 * MIN, null),
+  run("r7", "t12", 3 * HOUR, 48 * MIN, "**12 of 15** people looked for the return label in the order confirmation email before their account.\n\n- The help page was opened twice.\n- Three people resized the window to read the label.", [], [
+    { id: "s4", title: "Link to the return label from the order confirmation email", description: "12 of 15 people went to that email first.", priority: 3 },
+  ]),
+  run("r6", "t11", 5 * HOUR, 72 * MIN, "All 20 returns were registered. Photos taken on a phone show sideways in 6 of them."),
+  run("r5", "t9", 9 * HOUR, 4 * MIN, "Accounts that never order rose from **12%** to **19%** over eight weeks."),
+  run("r4", "t7", 18 * HOUR, 55 * MIN, "In 8 of 25 sessions the confirmation link opened the sign-in page without saying that it had worked."),
+  run("r3", "t3", 21 * HOUR, 3 * MIN, "Fewest checkouts are completed on Mondays: 14 points below the other weekdays.", ["weekdays.html"]),
+  run("r2", "t1", 27 * HOUR, 64 * MIN, "## What 31 first checkouts look like\n\n1. **Continue stays disabled** when the browser fills in the address: 9 of 31.\n2. **The delivery cost** first shows on the last step: 6 of 31.\n3. 68% check out as a guest.\n\nThe microsite has each step with its numbers.", ["checkout.html", "method.html"], [
+    { id: "s1", title: "Enable Continue when the browser fills in the address", description: "Continue stays disabled although every field is complete.\n\n- Seen in **9 of 31** sessions\n- Seven of the nine left", priority: 1 },
+    { id: "s2", title: "Show the delivery cost before the last step", description: "6 of 31 shoppers went back to the cart when they saw it.", priority: 2 },
+    { id: "s3", title: "Say on the first step that no account is needed", description: "", priority: 0 },
+  ]),
+  run("r1", "t1", 50 * HOUR, 41 * MIN, "Only 11 sessions matched. Too few to say anything, so the date range was widened for the next run."),
+];
+
+export const actionItems: ActionItem[] = [
+  { ...runs.find((r) => r.id === "r2")!.suggestions[0], id: "a1", suggestionId: "s1", createdAt: start - 25 * HOUR, doneAt: null, ticket: { name: "SHOP-87", url: "https://linear.app" } },
+  { id: "a2", suggestionId: null, title: "Ask support how often carts come up", description: "", priority: 4, createdAt: start - 20 * HOUR, doneAt: null, ticket: null },
+  { id: "a3", suggestionId: null, title: "Widen the date range of the recordings", description: "", priority: 3, createdAt: start - 49 * HOUR, doneAt: start - 28 * HOUR, ticket: null },
+];
+
+export const teams: Team[] = [
+  { id: "shop", name: "Shop" },
+  { id: "platform", name: "Platform" },
+];
+
+const page = (title: string, body: string) =>
+  `<!doctype html><meta charset="utf-8"><title>${title}</title><style>body{font:16px/1.5 system-ui;margin:0;color:#1f2328}main{max-width:640px;margin:auto;padding:40px 24px}h1{font-size:28px}.bar{height:24px;margin:4px 0 14px;border-radius:4px;background:#0969da;transition:width .6s}</style><main><h1>${title}</h1>${body}</main>`;
+
+/** What's in the sample's artifacts, by name. */
+export const artifacts: Record<string, string> = {
+  "checkout.html": page(
+    "31 first checkouts",
+    `<p>How many shoppers reach each step.</p><div id="steps"></div><script>for (const [step, n] of [["Cart", 31], ["Address", 29], ["Delivery", 20], ["Payment", 14]]) { const label = document.createElement("div"); label.textContent = step + ": " + n; const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = (n / 31) * 100 + "%"; steps.append(label, bar); }</script>`,
+  ),
+  "method.html": page("How the sessions were picked", "<p>First-time visitors who put something in the cart in the last two weeks, 31 in all.</p>"),
+  "weekdays.html": page("Checkouts by weekday", "<p>Completed checkouts, Monday against the other weekdays.</p><div>Monday: 47%</div><div class='bar' style='width:47%'></div><div>Other weekdays: 61%</div><div class='bar' style='width:61%'></div>"),
+};
 
 type Seed = Omit<Item, "state" | "unread" | "thread" | "at"> & { ago: number; state?: Item["state"]; unread?: boolean };
 
@@ -383,3 +448,53 @@ export const items: Item[] = seeds.map(({ ago, state, unread, ...seed }) => ({
   at: start - ago,
   thread: [],
 }));
+
+export const settings: Settings = { runLimit: 5, runExpiryMinutes: 240 };
+let dueOrder: DueOrder = "smart";
+/** The due tasks as you arranged them. Those it doesn't have come after. */
+let arranged: string[] = [];
+const DAY = 24 * HOUR;
+
+/** Roshi's order of what's due, on the sample, as the app has it. */
+export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; actionItems: ActionItem[] }, order = dueOrder): Due {
+  dueOrder = order;
+  const now = Date.now();
+  const isOpen = (r: Run) => ["running", "review"].includes(runState(r, settings.runExpiryMinutes, now));
+  const all = tasks
+    .filter((t) => t.agentPrompt && !runs.some((r) => r.taskId === t.id && isOpen(r)))
+    .map((t) => {
+      const own = runs.filter((r) => r.taskId === t.id);
+      const items = actionItems.filter((a) => own.some((r) => r.suggestions.some((s) => s.id === a.suggestionId)));
+      const lastRunAt = own.length ? Math.max(...own.map((r) => r.startedAt)) : null;
+      const since = lastRunAt ?? start - 3 * DAY;
+      const value = 1 + items.reduce((sum, a) => sum + 0.5 ** ((now - a.createdAt) / (14 * DAY)), 0);
+      const position = arranged.indexOf(t.id);
+      return {
+        due: { taskId: t.id, runs: own.length, lastRunAt, actionItems: items.length, explores: false },
+        worth: value * (now - since),
+        neglect: [own.length > 0 ? 1 : 0, since] as const,
+        position: position < 0 ? Infinity : position,
+      };
+    });
+  type One = (typeof all)[number];
+  const ranLongestAgo = (a: One, b: One) => a.neglect[0] - b.neglect[0] || a.neglect[1] - b.neglect[1];
+  const by: Record<DueOrder, (a: One, b: One) => number> = {
+    smart: (a, b) => b.worth - a.worth,
+    manual: (a, b) => a.position - b.position,
+    "most-action-items": (a, b) => b.due.actionItems - a.due.actionItems || ranLongestAgo(a, b),
+    "least-run": (a, b) => a.due.runs - b.due.runs || ranLongestAgo(a, b),
+    "most-run": (a, b) => b.due.runs - a.due.runs || ranLongestAgo(a, b),
+  };
+  all.sort(by[order]);
+  if (order === "smart" && runs.length % 5 === 4 && all.length) {
+    const first = all.reduce((a, b) => (ranLongestAgo(b, a) < 0 ? b : a));
+    all.splice(all.indexOf(first), 1);
+    all.unshift({ ...first, due: { ...first.due, explores: true } });
+  }
+  const open = runs.filter(isOpen).length;
+  return { order, slots: Math.max(0, Math.min(settings.runLimit - open, all.length)), open, tasks: all.map((one) => one.due) };
+}
+
+export function arrangeDue(ids: string[]) {
+  arranged = ids;
+}
