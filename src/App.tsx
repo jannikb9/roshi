@@ -8,6 +8,7 @@ import { ConnectAgentDialog } from "./components/ConnectAgent";
 import { AgentPromptDialog, ShortcutsDialog } from "./components/Dialogs";
 import { DueTasks } from "./components/DueTasks";
 import { Inspector } from "./components/Inspector";
+import { Revisions } from "./components/Revisions";
 import { RunHistory } from "./components/RunHistory";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
@@ -53,6 +54,7 @@ export default function App() {
       <ConnectAgentDialog />
       <RunHistory />
       <Settings />
+      <Revisions />
     </TooltipPrimitive.Provider>
   );
 }
@@ -93,7 +95,7 @@ function stepRow(by: 1 | -1) {
 function useAgentChanges() {
   useEffect(() => {
     if (!isTauri) return;
-    const stops = [listen("board-changed", () => void useStore.getState().refreshRuns()), listen("open-settings", openSettings)];
+    const stops = [listen("board-changed", () => void useStore.getState().refreshRuns()), listen("open-settings", openSettings), listen("open-save", () => openRevisions("save")), listen("open-revisions", () => openRevisions("list"))];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
   }, []);
 }
@@ -101,8 +103,15 @@ function useAgentChanges() {
 /** In place of any other dialog, unless an agent prompt is being written. */
 function openSettings() {
   const s = useStore.getState();
-  if (s.promptOf) return;
+  if (s.promptOf || s.revisions) return;
   s.set({ settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: false, history: null });
+}
+
+/** As `openSettings`. One that's open already stays: it may be asking or at work. */
+function openRevisions(which: "save" | "list") {
+  const s = useStore.getState();
+  if (s.promptOf || s.revisions) return;
+  s.set({ revisions: which, settingsOf: null, shortcutsOpen: false, connectOpen: false, history: null });
 }
 
 /** Single keys, as in Piccolo: none while typing or with a dialog open, and none that something open has taken. */
@@ -115,7 +124,11 @@ function useShortcuts() {
         e.preventDefault();
         return openSettings();
       }
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.connectOpen || s.promptOf || s.history || s.settingsOf) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        return openRevisions(e.shiftKey ? "list" : "save");
+      }
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.connectOpen || s.promptOf || s.history || s.settingsOf || s.revisions) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;

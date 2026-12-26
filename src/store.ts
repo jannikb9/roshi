@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, isTauri } from "./lib/api";
+import { api, isTauri, type Board } from "./lib/api";
 import * as mock from "./mock";
 import type { ActionItem, Area, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked } from "./types";
 
@@ -72,6 +72,8 @@ interface State {
   dueAt: DueAt | null;
   /** Set while Settings is open, at that part. */
   settingsOf: SettingsSection | null;
+  /** Set while the board is being saved as a revision, or while those saved are listed. */
+  revisions: "save" | "list" | null;
   /** The action item that's open, or with `null` the first. The title of a `fresh` one is there to be typed over. */
   actionAt: { id: string; fresh?: boolean } | null;
   /** Whether a task is being dragged, and where it would go if it were dropped now. */
@@ -134,6 +136,12 @@ interface State {
   arrangeDue: (ids: string[]) => Promise<void>;
   /** Reads the runs and the scheduled agent again, after an agent changed them. */
   refreshRuns: () => Promise<void>;
+  /** Does something once the changes under way are saved, as whatever reads the whole board must. */
+  afterChanges: <T>(work: () => Promise<T>) => Promise<T>;
+  /** These fail with what to say about it. The last two replace the board, which is saved as a revision first. */
+  saveRevision: (name: string) => Promise<void>;
+  restoreRevision: (id: string) => Promise<void>;
+  importBoard: (path: string) => Promise<void>;
   /** Makes an action item of what an agent suggested. */
   addSuggestion: (suggestion: Suggestion) => Promise<void>;
   updateActionItem: (id: string, change: Partial<Pick<ActionItem, "title" | "description" | "priority">>) => Promise<void>;
@@ -150,7 +158,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -282,6 +290,15 @@ export const useStore = create<State>((set, get) => {
     }
   };
 
+  /** Shows a board that took the place of the one there was, of which nothing can stay open. */
+  const replace = async (work: () => Promise<Board>) => {
+    const board = await inTurn(work);
+    // The sample's problems and findings aren't part of the board: they come with the groups they're in.
+    const items = hasAgents ? mock.items.filter((i) => board.areas.some((a) => a.id === i.areaId)) : [];
+    set({ ...board, items, loadError: null, saveError: null, editing: null, promptOf: null, history: null, dueAt: null, actionAt: null });
+    get().focusBoard();
+  };
+
   return {
   spaces: [],
   areas: [],
@@ -319,6 +336,7 @@ export const useStore = create<State>((set, get) => {
   settings: { runLimit: 5, runExpiryMinutes: 240 },
   due: null,
   settingsOf: null,
+  revisions: null,
   dragging: false,
   dropAt: null,
   dropSlot: null,
@@ -642,6 +660,10 @@ export const useStore = create<State>((set, get) => {
       // The next change tries again.
     }
   },
+  afterChanges: inTurn,
+  saveRevision: (name) => inTurn(() => api.saveRevision(name, get())),
+  restoreRevision: (id) => replace(() => api.restoreRevision(id, get())),
+  importBoard: (path) => replace(() => api.importBoard(path, get())),
   createActionItem: async () => {
     const item = await created(() => api.saveActionItem(null, { title: "New action item", description: "", priority: 0 }));
     if (!item) return;

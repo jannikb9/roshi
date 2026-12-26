@@ -4,6 +4,7 @@ mod cli;
 mod due;
 mod linear;
 mod menu;
+mod revision;
 mod webview;
 
 use tauri::Manager;
@@ -24,6 +25,7 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             menu::install(app)?;
             webview::render_at_display_rate(app);
@@ -54,6 +56,14 @@ pub fn run() {
             due::set_run_limit,
             due::set_run_expiry,
             due::forget_agent,
+            revision::revisions,
+            revision::save_revision,
+            revision::delete_revision,
+            revision::preview_restore,
+            revision::restore_revision,
+            revision::export_board,
+            revision::pick_board,
+            revision::import_board,
             linear::linear_teams,
             linear::linear_connect,
             linear::linear_login,

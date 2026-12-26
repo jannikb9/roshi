@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, Due, DueOrder, DueTask, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked } from "../types";
+import type { ActionItem, Area, Due, DueOrder, DueTask, Replacement, Revision, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -179,6 +179,39 @@ export const api = {
     if (isTauri) return toDue(await invoke("arrange_due", { ids: ids.map(Number) }));
     mock.arrangeDue(ids);
     return mock.due(sample, "manual");
+  },
+
+  /** The latest first. */
+  revisions: async (): Promise<Revision[]> =>
+    isTauri ? (await invoke<(Omit<Revision, "id"> & { id: number })[]>("revisions")).map((r) => ({ ...r, id: String(r.id) })) : mock.revisions(),
+
+  /** The sample's revisions need what's on the board, which the app reads itself. That goes for these below too. */
+  saveRevision: async (name: string, sample: Board): Promise<void> => {
+    if (isTauri) await invoke("save_revision", { name });
+    else mock.saveRevision(name, sample);
+  },
+
+  deleteRevision: async (id: string): Promise<void> => (isTauri ? invoke("delete_revision", { id: num(id) }) : mock.deleteRevision(id)),
+
+  previewRestore: async (id: string, sample: Board): Promise<Replacement> => (isTauri ? invoke("preview_restore", { id: num(id) }) : mock.previewRestore(id, sample)),
+
+  /** Gives back the board there is from then on, as importing does. */
+  restoreRevision: async (id: string, sample: Board): Promise<Board> => {
+    if (!isTauri) return mock.restoreRevision(id, sample);
+    await invoke("restore_revision", { id: num(id) });
+    return api.loadBoard();
+  },
+
+  /** Asks where to, and says what the file is called, or `null` if that was cancelled. */
+  exportBoard: async (name: string, sample: Board): Promise<string | null> => (isTauri ? invoke("export_board", { name }) : mock.exportBoard(name, sample)),
+
+  /** Asks for a file and says what importing it would do, or `null` if that was cancelled. */
+  pickBoard: async (sample: Board): Promise<{ path: string; replacement: Replacement } | null> => (isTauri ? invoke("pick_board") : mock.pickBoard(sample)),
+
+  importBoard: async (path: string, sample: Board): Promise<Board> => {
+    if (!isTauri) return mock.importBoard(sample);
+    await invoke("import_board", { path });
+    return api.loadBoard();
   },
 
   /** Where a frame gets one of a run's artifacts. In the app that's artifact.rs, where a run's files are next to each other. */

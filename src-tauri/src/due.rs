@@ -83,7 +83,7 @@ pub enum Next {
     Nothing,
 }
 
-const ORDER: &str = "due_order";
+pub(crate) const ORDER: &str = "due_order";
 const RUN_LIMIT: (&str, i64) = ("run_limit", 5);
 const AGENT: &str = "agent";
 const RUN_EXPIRY: (&str, i64) = ("run_expiry_minutes", 4 * 60);

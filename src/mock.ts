@@ -3,7 +3,8 @@
  * tasks will report as they go (see `tick` in store.ts). Nothing here is measured.
  */
 import { runState } from "./lib/utils";
-import type { ActionItem, Area, Due, DueOrder, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team } from "./types";
+import type { Board } from "./lib/api";
+import type { ActionItem, Area, Counts, Due, DueOrder, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team } from "./types";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -498,4 +499,96 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
 
 export function arrangeDue(ids: string[]) {
   arranged = ids;
+}
+
+/** Stands in for revision.rs: whole boards, kept until the page reloads. */
+interface Saved {
+  name: string;
+  savedAt: number;
+  board: Board;
+}
+let saved: (Saved & { id: string; automatic: boolean })[] = [];
+let picked: Saved | null = null;
+let savedCount = 0;
+
+const copy = ({ spaces, areas, tasks, runs, actionItems, settings }: Board): Board => structuredClone({ spaces, areas, tasks, runs, actionItems, settings });
+const counts = (b: Board): Counts => ({
+  spaces: b.spaces.length,
+  groups: b.areas.length,
+  tasks: b.tasks.length,
+  runs: b.runs.length,
+  artifacts: b.runs.reduce((n, r) => n + r.artifacts.length, 0),
+  actionItems: b.actionItems.length,
+});
+
+/** The board once `next` replaced it: runs in progress stay if their tasks do. */
+function replaced(next: Board, now: Board): Board {
+  const staying = now.runs.filter((r) => r.completedAt === null && next.tasks.some((t) => t.id === r.taskId));
+  const others = next.runs.filter((r) => !staying.some((s) => s.id === r.id) && (r.completedAt !== null || !now.runs.some((n) => n.id === r.id)));
+  return { ...copy(next), runs: [...staying, ...others], settings: now.settings };
+}
+
+function preview({ name, savedAt, board }: Saved, now: Board): Replacement {
+  const after = replaced(board, now);
+  const running = now.runs.filter((r) => runState(r, now.settings.runExpiryMinutes) === "running");
+  const titles = (stays: boolean) => running.filter((r) => after.runs.some((a) => a.id === r.id) === stays).map((r) => now.tasks.find((t) => t.id === r.taskId)!.title);
+  return { name, savedAt, now: counts(now), after: counts(after), kept: titles(true), lost: titles(false) };
+}
+
+function keep(name: string, automatic: boolean, board: Board) {
+  saved = [{ id: `rev${++savedCount}`, name, savedAt: Date.now(), automatic, board: copy(board) }, ...saved];
+}
+
+function revision(id: string) {
+  const found = saved.find((r) => r.id === id);
+  if (!found) throw "That revision is gone";
+  return found;
+}
+
+export const revisions = (): Revision[] => saved.map(({ id, name, savedAt, automatic, board }) => ({ id, name, createdAt: savedAt, automatic, counts: counts(board) }));
+export const saveRevision = (name: string, board: Board) => keep(name, false, board);
+export const deleteRevision = (id: string) => void (saved = saved.filter((r) => r.id !== id));
+export const previewRestore = (id: string, now: Board) => preview(revision(id), now);
+
+export function restoreRevision(id: string, now: Board): Board {
+  const { name, board } = revision(id);
+  keep(`Before restoring “${name}”`, true, now);
+  return replaced(board, now);
+}
+
+export function exportBoard(name: string, now: Board): string {
+  const board = { ...copy(now), runs: now.runs.filter((r) => r.completedAt !== null), settings: undefined };
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify({ app: "roshi-sample", savedAt: Date.now(), board })]));
+  link.download = `${name}.roshi`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+  return link.download;
+}
+
+export async function pickBoard(now: Board): Promise<{ path: string; replacement: Replacement } | null> {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".roshi";
+  const file = await new Promise<File | undefined>((done) => {
+    input.onchange = () => done(input.files?.[0]);
+    input.oncancel = () => done(undefined);
+    input.click();
+  });
+  if (!file) return null;
+  const text = await file.text();
+  try {
+    const { app, savedAt, board } = JSON.parse(text);
+    if (app !== "roshi-sample") throw "";
+    picked = { name: file.name.replace(/\.roshi$/, ""), savedAt, board };
+  } catch {
+    throw `“${file.name}” isn't a board that this sample exported.`;
+  }
+  return { path: file.name, replacement: preview(picked, now) };
+}
+
+export function importBoard(now: Board): Board {
+  if (!picked) throw "No file was picked";
+  keep(`Before importing “${picked.name}”`, true, now);
+  return replaced(picked.board, now);
 }

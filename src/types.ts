@@ -213,5 +213,36 @@ export interface Due {
   tasks: DueTask[];
 }
 
+/** How much is on a board. */
+export interface Counts {
+  spaces: number;
+  groups: number;
+  tasks: number;
+  runs: number;
+  artifacts: number;
+  actionItems: number;
+}
+
+/** A copy of the whole board, to go back to. */
+export interface Revision {
+  id: string;
+  name: string;
+  createdAt: number;
+  /** Whether Roshi saved it by itself, before it replaced the board. */
+  automatic: boolean;
+  counts: Counts;
+}
+
+/** What replacing the board with a revision or a file does to it. */
+export interface Replacement {
+  name: string;
+  savedAt: number;
+  now: Counts;
+  after: Counts;
+  /** The tasks whose runs in progress stay, and those whose runs go because the new board hasn't got them. */
+  kept: string[];
+  lost: string[];
+}
+
 /** The parts of the Settings dialog. */
 export type SettingsSection = "general" | "integrations";

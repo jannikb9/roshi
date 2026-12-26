@@ -72,14 +72,14 @@ pub struct Run {
 }
 
 /// A file that a run made. So far that's HTML, for results that are a small website.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Artifact {
     pub name: String,
     pub content: String,
 }
 
 /// An action item as the agent suggested it. It stays with its run as it is, whatever becomes of it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Suggestion {
     pub id: i64,
     pub title: String,
@@ -113,7 +113,7 @@ pub struct ActionItem {
 }
 
 /// The ticket in Linear that an action item became.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ticket {
     /// As people call it: "ENG-123".
     pub name: String,
@@ -166,11 +166,11 @@ pub(crate) fn run_from_row(row: &Row) -> rusqlite::Result<Run> {
     })
 }
 
-fn suggestion_from_row(row: &Row) -> rusqlite::Result<Suggestion> {
+pub(crate) fn suggestion_from_row(row: &Row) -> rusqlite::Result<Suggestion> {
     Ok(Suggestion { id: row.get("id")?, title: row.get("title")?, description: row.get("description")?, priority: row.get("priority")? })
 }
 
-fn action_item_from_row(row: &Row) -> rusqlite::Result<ActionItem> {
+pub(crate) fn action_item_from_row(row: &Row) -> rusqlite::Result<ActionItem> {
     let ticket = match (row.get("ticket_name")?, row.get("ticket_url")?) {
         (Some(name), Some(url)) => Some(Ticket { name, url }),
         _ => None,
@@ -213,7 +213,7 @@ pub(crate) fn required(text: &str, what: &str) -> Result<String> {
     Ok(text.to_string())
 }
 
-fn priority(priority: i64) -> Result<i64> {
+pub(crate) fn priority(priority: i64) -> Result<i64> {
     if !(0..=4).contains(&priority) {
         return Err(format!("{priority} isn't a priority: 0 is none, 1 urgent, 2 high, 3 medium and 4 low"));
     }
@@ -221,7 +221,7 @@ fn priority(priority: i64) -> Result<i64> {
 }
 
 /// The name of an artifact, which is a file's and no path: an artifact is found by it next to the run's others.
-fn artifact_name(name: &str) -> Result<String> {
+pub(crate) fn artifact_name(name: &str) -> Result<String> {
     let name = required(name, "An artifact's name")?;
     if name.contains(['/', '\\']) {
         return Err(format!("“{name}” can't be an artifact's name: it's a path"));
@@ -234,7 +234,7 @@ fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 6] = [
+const UPGRADES: [&str; 7] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -250,6 +250,15 @@ const UPGRADES: [&str; 6] = [
     "ALTER TABLE runs ADD COLUMN reviewed_at INTEGER;
     UPDATE runs SET reviewed_at = completed_at;",
     "ALTER TABLE runs ADD COLUMN useful INTEGER NOT NULL DEFAULT 0;",
+    // Copies of the board (see revision.rs). What's in one comes last, so that listing them doesn't read it.
+    "CREATE TABLE revisions (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        automatic INTEGER NOT NULL,
+        counts TEXT NOT NULL,
+        contents TEXT NOT NULL
+    );",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -270,15 +279,24 @@ fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// The setting with the highest number a run ever had. Agents hand in by number, so none is given
+/// out twice, even once the run that had it is gone.
+pub(crate) const LAST_RUN: &str = "last_run";
+
 /// `Store::start_run`, in a transaction that's already open.
 pub(crate) fn begin_run(conn: &Connection, task_id: i64, model: &str) -> Result<Run> {
     let model = required(model, "The model")?;
     let started = conn.query_row(
-        "INSERT INTO runs (task_id, model, started_at) SELECT id, ?2, ?3 FROM tasks WHERE id = ?1 RETURNING *",
-        params![task_id, model, now_ms()],
+        "INSERT INTO runs (id, task_id, model, started_at)
+        SELECT 1 + MAX(
+            COALESCE((SELECT MAX(id) FROM runs), 0),
+            COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?4), 0)
+        ), id, ?2, ?3 FROM tasks WHERE id = ?1 RETURNING *",
+        params![task_id, model, now_ms(), LAST_RUN],
         run_from_row,
     );
     let run = sql(started.optional())?.ok_or("That task is gone")?;
+    sql(conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![LAST_RUN, run.id.to_string()]))?;
     sql(conn.execute(&format!("UPDATE tasks SET due_position = {LAST} WHERE id = ?1"), [task_id]))?;
     Ok(run)
 }
@@ -851,7 +869,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
