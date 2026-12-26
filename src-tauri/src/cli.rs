@@ -12,7 +12,8 @@ use std::path::Path;
 const USAGE: &str = "Roshi keeps a list of due tasks. An agent asks for the one on top, does it, and hands in what came out.
 
   roshi task next --model <model> [--json]
-      Starts a run of the next due task and prints what to do, with the run's number.
+      Starts a run of the next due task and prints what to do, with the run's number and what the
+      task's problem space is about.
       Prints that nothing is due when as many runs are open as you allow, or when every task with
       an agent prompt has an open run. A run is open until you've reviewed what came out.
 
@@ -134,42 +135,42 @@ fn next(words: &[&str]) -> Result<()> {
             return Ok(());
         }
     };
-    let (space, question, group) = whereabouts(&store, &task)?;
+    let (space, description, group) = whereabouts(&store, &task)?;
     if json {
         let brief = json!({
             "run": run.id,
             "task": { "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes },
-            "problemSpace": { "name": space, "question": question },
+            "problemSpace": { "name": space, "description": description },
             "group": group,
         });
         println!("{brief}");
     } else {
-        println!("{}", brief(&task, &run, &space, &question, group.as_deref()));
+        println!("{}", brief(&task, &run, &space, &description, group.as_deref()));
     }
     Ok(())
 }
 
-/// The task's problem space, with its question, and its group if it has one.
+/// The task's problem space, with its description, and its group if it has one.
 fn whereabouts(store: &Store, task: &Task) -> Result<(String, String, Option<String>)> {
-    let (space, question) = sql(store.conn.query_row("SELECT name, question FROM spaces WHERE id = ?1", [task.space_id], |r| Ok((r.get(0)?, r.get(1)?))))?;
+    let (space, description) = sql(store.conn.query_row("SELECT name, question FROM spaces WHERE id = ?1", [task.space_id], |r| Ok((r.get(0)?, r.get(1)?))))?;
     let group = match task.group_id {
         Some(id) => sql(store.conn.query_row("SELECT name FROM task_groups WHERE id = ?1", [id], |r| r.get(0)).optional())?,
         None => None,
     };
-    Ok((space, question, group))
+    Ok((space, description, group))
 }
 
 /// What an agent reads: what the task is about, how to do it, and how to hand it in.
-fn brief(task: &Task, run: &Run, space: &str, question: &str, group: Option<&str>) -> String {
+fn brief(task: &Task, run: &Run, space: &str, description: &str, group: Option<&str>) -> String {
     let mut text = format!("Run {} of “{}”\n", run.id, task.title);
-    text += &format!("Problem space: {space}");
-    if !question.is_empty() {
-        text += &format!(". {question}");
-    }
+    text += &format!("Problem space: {space}\n");
     if let Some(group) = group {
-        text += &format!("\nGroup: {group}");
+        text += &format!("Group: {group}\n");
     }
-    text += &format!("\n\n{}\n", task.agent_prompt);
+    if !description.is_empty() {
+        text += &format!("\nAbout the problem space:\n{description}\n");
+    }
+    text += &format!("\nWhat to do:\n{}\n", task.agent_prompt);
     if !task.notes.is_empty() {
         text += &format!("\nDetails:\n{}\n", task.notes);
     }
@@ -265,6 +266,27 @@ mod tests {
         assert!(suggestions(r#"[{"title": "Fix", "priority": "soon"}]"#).is_err());
         assert!(suggestions(r#"[{"description": "No title"}]"#).is_err());
         assert!(suggestions(r#"{"title": "Not a list"}"#).is_err());
+    }
+
+    #[test]
+    fn an_agent_reads_what_the_problem_space_is_about() {
+        let path = std::env::temp_dir().join(format!("roshi-brief-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = Store::open_at(&path).unwrap();
+        let space = store.save_space(None, "Activation", "Two conditions:\n- weak\n- strong", "gray").unwrap();
+        let bare = store.save_space(None, "Payment", "", "gray").unwrap();
+        let read = |space_id| {
+            let task = store.save_task(None, space_id, None, "Chart", "", "Make a chart.").unwrap();
+            let run = store.start_run(task.id, "model").unwrap();
+            let (space, description, group) = whereabouts(&store, &task).unwrap();
+            brief(&task, &run, &space, &description, group.as_deref())
+        };
+        let text = read(space.id);
+        assert!(text.contains("Problem space: Activation\n\nAbout the problem space:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
+        let text = read(bare.id);
+        assert!(text.contains("Problem space: Payment\n\nWhat to do:\nMake a chart.\n"), "{text}");
+        drop(store);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
