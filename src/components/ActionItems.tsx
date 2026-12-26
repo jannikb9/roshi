@@ -10,7 +10,7 @@ import { KeychainNotice } from "./KeychainNotice";
 import { Labels } from "./Labels";
 import { DeleteItem } from "./LookMenu";
 import { Markdown } from "./Markdown";
-import { priorities, PriorityIcon } from "./Priority";
+import { PrioritySelect, PriorityIcon } from "./Priority";
 import { RunIcon } from "./RunHistory";
 import { Button } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
@@ -163,21 +163,7 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
             {item.title}
           </button>
         )}
-        <div role="radiogroup" aria-label="Priority" className="mt-3 -ml-2 flex flex-wrap">
-          {priorities.map(([priority, label]) => (
-            <button
-              key={priority}
-              type="button"
-              role="radio"
-              aria-checked={priority === item.priority}
-              onClick={() => void update(item.id, { priority })}
-              className={cn("flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px]", priority === item.priority ? "bg-bg-active font-medium text-fg" : "text-fg-subtle hover:bg-bg-hover hover:text-fg")}
-            >
-              <PriorityIcon priority={priority} />
-              {label}
-            </button>
-          ))}
-        </div>
+        <PrioritySelect value={item.priority} onChange={(priority) => void update(item.id, { priority })} />
         <Labels item={item} />
         <div className="mt-4">
           {writing === "description" ? (

@@ -1,8 +1,9 @@
+import { ChevronDown } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { Priority } from "../types";
 
 /** Linear's priorities, in the order it lists them. */
-export const priorities: [Priority, string][] = [
+const priorities: [Priority, string][] = [
   [0, "No priority"],
   [1, "Urgent"],
   [2, "High"],
@@ -27,5 +28,29 @@ export function PriorityIcon({ priority, className }: { priority: Priority; clas
         )
       )}
     </svg>
+  );
+}
+
+/** Picks a priority. The icons lie over the system's own select, which can't have any. */
+export function PrioritySelect({ value, onChange }: { value: Priority; onChange: (priority: Priority) => void }) {
+  return (
+    <div className="relative mt-3 w-fit">
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 grid place-items-center">
+        <PriorityIcon priority={value} />
+      </span>
+      <select
+        aria-label="Priority"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value) as Priority)}
+        className="h-7 appearance-none rounded-md border border-border bg-bg pr-7 pl-7.5 text-[12px] text-fg-muted hover:border-border-strong hover:text-fg"
+      >
+        {priorities.map(([priority, label]) => (
+          <option key={priority} value={priority}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown aria-hidden className="pointer-events-none absolute inset-y-0 right-2 my-auto size-3.5 text-fg-subtle" />
+    </div>
   );
 }
