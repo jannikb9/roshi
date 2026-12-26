@@ -152,7 +152,7 @@ interface State {
   deleteActionItem: (id: string) => Promise<void>;
   /** Only with `ask` may macOS ask for the keychain's password: Roshi says first that it will. */
   loadLinear: (ask?: boolean) => Promise<void>;
-  /** As `loadLinear`, but what's known of Linear is good for an hour, and stays if Linear can't be reached. */
+  /** As `loadLinear`, but what's known of Linear is good for a day, and stays if Linear can't be reached. */
   freshenLinear: () => Promise<void>;
   /** These fail with what to say about it. */
   setLinearTeam: (id: string) => Promise<void>;
@@ -709,7 +709,7 @@ export const useStore = create<State>((set, get) => {
   freshenLinear: async () => {
     const { linear, linearAt } = get();
     const known = linear !== null && "labels" in linear;
-    if (!known || Date.now() - linearAt > HOUR) await readLinear(false, known);
+    if (!known || Date.now() - linearAt > 24 * HOUR) await readLinear(false, known);
   },
   setLinearTeam: async (id) => linearIs(await api.setLinearTeam(id)),
   connectLinear: async (key) => linearIs(await api.linearConnect(key)),
