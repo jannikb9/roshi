@@ -21,31 +21,35 @@ export default function App() {
   useEffect(() => void useStore.getState().load(), []);
   useAgents();
   useAgentChanges();
+  useDue();
   useShortcuts();
+  const view = useStore((s) => s.view);
   const logOpen = useStore((s) => s.logOpen);
   const item = useStore((s) => (s.focus.type === "item" ? s.items.find((i) => i.id === (s.focus as { id: string }).id) : undefined));
   return (
     <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={200}>
       <div className="flex h-full">
         <Sidebar />
-        <main className="flex min-w-0 flex-1 flex-col">
-          <TopBar />
-          <div className="flex min-h-0 flex-1">
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1">
-                <Board />
+        <main className="relative flex min-w-0 flex-1 flex-col">
+          {/* It stays there under the other views, so that it's still where you left it. */}
+          <div inert={view !== "board"} className="flex min-h-0 flex-1 flex-col">
+            <TopBar />
+            <div className="flex min-h-0 flex-1">
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="min-h-0 flex-1">
+                  <Board />
+                </div>
+                {logOpen && <AgentLog />}
               </div>
-              {logOpen && <AgentLog />}
+              {item && <Inspector item={item} />}
             </div>
-            {item && <Inspector item={item} />}
           </div>
+          {view !== "board" && <div className="absolute inset-0 z-10 flex flex-col bg-bg">{view === "due" ? <DueTasks /> : <ActionItems />}</div>}
         </main>
       </div>
       <ShortcutsDialog />
       <AgentPromptDialog />
       <RunHistory />
-      <ActionItems />
-      <DueTasks />
       <Settings />
     </TooltipPrimitive.Provider>
   );
@@ -58,6 +62,29 @@ function useAgents() {
     const timer = setInterval(() => useStore.getState().tick(), TICK_MS);
     return () => clearInterval(timer);
   }, []);
+}
+
+/** Keeps what's due up to date: the sidebar and the cards on the board tell it too. */
+function useDue() {
+  const load = useStore((s) => s.loadDue);
+  const tasks = useStore((s) => s.tasks);
+  const runs = useStore((s) => s.runs);
+  const actionItems = useStore((s) => s.actionItems);
+  useEffect(() => void load(), [load, tasks, runs, actionItems]);
+  // Smart order changes as tasks wait, and runs expire.
+  useEffect(() => {
+    const timer = setInterval(() => void load(), 60_000);
+    return () => clearInterval(timer);
+  }, [load]);
+}
+
+/** Goes to the next or previous of what the view lists. */
+function stepRow(by: 1 | -1) {
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-row]")];
+  const at = rows.findIndex((row) => row.getAttribute("aria-current") === "true");
+  const next = rows[at + by];
+  next?.click();
+  next?.scrollIntoView({ block: "nearest" });
 }
 
 /** Shows what agents start and hand in with `roshi` while the app is open. */
@@ -73,7 +100,7 @@ function useAgentChanges() {
 function openSettings() {
   const s = useStore.getState();
   if (s.promptOf) return;
-  s.set({ settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, history: null, actionList: null, dueOpen: false });
+  s.set({ settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, history: null });
 }
 
 /** Single keys, as in Piccolo: none while typing or with a dialog open, and none that something open has taken. */
@@ -86,29 +113,35 @@ function useShortcuts() {
         e.preventDefault();
         return openSettings();
       }
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.promptOf || s.history || s.actionList || s.dueOpen || s.settingsOf) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.promptOf || s.history || s.settingsOf) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;
       }
       const focused = s.focus.type === "item" ? s.focus.id : null;
       const toggle = (kind: "problem" | "finding") => s.set({ filter: s.filter === kind ? "all" : kind });
-      const actions: Record<string, () => void> = {
+      // What only the board has.
+      const board: Record<string, () => void> = {
         j: () => s.stepItem(1),
         k: () => s.stepItem(-1),
         n: s.nextUnread,
-        "]": () => s.stepSpace(1),
-        "[": () => s.stepSpace(-1),
-        "0": s.focusBoard,
-        escape: s.stepOut,
         e: () => focused && s.settle(focused, "resolved"),
         d: () => focused && s.settle(focused, "dismissed"),
         p: () => toggle("problem"),
         f: () => toggle("finding"),
         r: () => s.set({ showResolved: !s.showResolved }),
         l: () => hasAgents && s.set({ logOpen: !s.logOpen }),
-        a: () => s.set({ actionList: { id: null } }),
-        u: () => s.set({ dueOpen: true }),
+      };
+      const list: typeof board = { j: () => stepRow(1), k: () => stepRow(-1) };
+      const actions: typeof board = {
+        ...(s.view === "board" ? board : list),
+        "]": () => s.stepSpace(1),
+        "[": () => s.stepSpace(-1),
+        "0": s.focusBoard,
+        escape: s.stepOut,
+        b: s.showBoard,
+        u: () => s.showDue(),
+        a: () => s.showActions(),
         h: () => s.set({ history: { taskId: null } }),
         t: () => void s.createTask(),
         g: () => void s.createArea(),

@@ -5,6 +5,7 @@ import { cn } from "../lib/utils";
 import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
 import { isTauri } from "../lib/api";
 import type { Space, Task } from "../types";
+import { Nav, Scopes, SidebarFoot } from "./Nav";
 import { Section } from "./Section";
 import { CheckBox, RunnerIcon, runnerName, GroupIcon, Tooltip, TooltipLine } from "./ui";
 
@@ -20,11 +21,13 @@ function TrafficLights() {
 }
 
 /**
- * The tasks, laid out as Piccolo lists pull requests: a section for each problem space, with a
+ * The views, and under them what the one that's open can be narrowed to. For the board that's the
+ * tasks, laid out as Piccolo lists pull requests: a section for each problem space, with a
  * filter and the Sections menu above them. Inside a section, tasks are grouped by area. What they
  * found is on the board.
  */
 export function Sidebar() {
+  const view = useStore((s) => s.view);
   const spaces = useStore((s) => s.spaces);
   const tasks = useStore((s) => s.tasks);
   const [filter, setFilter] = useState("");
@@ -36,26 +39,33 @@ export function Sidebar() {
         {!isTauri && <TrafficLights />}
         <CreateMenu />
       </div>
-      <div className="flex items-center gap-1.5 px-3 pb-2.5">
-        <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-border-subtle bg-bg px-2 text-fg-subtle focus-within:border-accent">
-          <Search size={13} />
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setFilter("")}
-            placeholder="Filter"
-            spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
-          />
-        </label>
-        <SectionsMenu />
-      </div>
-      {/* Always scrolling keeps the room for the scrollbar, matched on the left, so rows stay as wide. */}
-      <div className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
-        {spaces.map((space, index) => (
-          <SpaceSection key={space.id} space={space} index={index} filter={filter.trim().toLowerCase()} />
-        ))}
-      </div>
+      <Nav />
+      {view !== "board" ? (
+        <Scopes view={view} />
+      ) : (
+        <>
+          <div className="flex items-center gap-1.5 border-t border-border px-3 py-2.5">
+            <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-border-subtle bg-bg px-2 text-fg-subtle focus-within:border-accent">
+              <Search size={13} />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setFilter("")}
+                placeholder="Filter"
+                spellCheck={false}
+                className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
+              />
+            </label>
+            <SectionsMenu />
+          </div>
+          {/* Always scrolling keeps the room for the scrollbar, matched on the left, so rows stay as wide. */}
+          <div className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
+            {spaces.map((space, index) => (
+              <SpaceSection key={space.id} space={space} index={index} filter={filter.trim().toLowerCase()} />
+            ))}
+          </div>
+        </>
+      )}
       {/* Who does the work: sessions on the subscription, and Haiku over the API for the simple tasks. */}
       {hasAgents && (
         <div className="border-t border-border px-3.5 py-2.5 text-[11.5px] text-fg-subtle">
@@ -73,6 +83,7 @@ export function Sidebar() {
           </div>
         </div>
       )}
+      <SidebarFoot />
     </aside>
   );
 }

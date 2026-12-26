@@ -45,12 +45,13 @@ const create: [string, [string[], string][]] = [
 ];
 
 const move: [string[], string][] = [
-  [["]", "["], "Next or previous problem space"],
-  [["1", "…", "9"], "Go to a problem space"],
-  [["0"], "Whole board"],
-  [["Esc"], "Step out"],
+  [["B"], "Board"],
   [["U"], "Due tasks"],
   [["A"], "Action items"],
+  [["]", "["], "Next or previous problem space"],
+  [["1", "…", "9"], "Go to a problem space"],
+  [["0"], "All problem spaces"],
+  [["Esc"], "Step out"],
   [["H"], "Run history"],
   [["⌘", ","], "Settings"],
 ];
@@ -60,7 +61,7 @@ const shortcuts: typeof create[] = [
   [
     "Move",
     [
-      [["J", "K"], "Next or previous problem or finding"],
+      [["J", "K"], "Next or previous problem or finding, or in a list"],
       [["N"], "Next new one"],
       ...move,
     ],
@@ -89,7 +90,7 @@ export function ShortcutsDialog() {
   const set = useStore((s) => s.set);
   return (
     <Sheet open={open} onClose={() => set({ shortcutsOpen: false })} title="Keyboard shortcuts" className="w-[420px]">
-      {(hasAgents ? shortcuts : [["Move", move], create] as typeof shortcuts).map(([group, rows]) => (
+      {(hasAgents ? shortcuts : [["Move", [...move, [["J", "K"], "Next or previous in a list"]]], create] as typeof shortcuts).map(([group, rows]) => (
         <div key={group} className="mt-4">
           <div className="mb-1 text-[11px] font-semibold tracking-wide text-fg-faint uppercase">{group}</div>
           {rows.map(([keys, what]) => (

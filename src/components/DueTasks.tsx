@@ -1,12 +1,14 @@
-import { Compass, GripVertical, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Bot, Compass, GripVertical, History, Scan } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 import { cn, plural, runState, timeAgo } from "../lib/utils";
-import { useStore } from "../store";
-import type { DueOrder, DueTask, Task } from "../types";
-import { SaveError, Sheet } from "./Dialogs";
-import { expiryText, RunIcon } from "./RunHistory";
+import { focusedSpace, useStore } from "../store";
+import type { DueOrder, DueTask, Run, Task } from "../types";
+import { SaveError } from "./Dialogs";
+import { Markdown, firstLine } from "./Markdown";
+import { expiryText, RunDetail, RunIcon } from "./RunHistory";
 import { Ghost, useDrag } from "./useDrag";
-import { IconButton } from "./ui";
+import { Button, Tooltip } from "./ui";
+import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
 
 const orders: [DueOrder, string, string][] = [
   [
@@ -20,179 +22,229 @@ const orders: [DueOrder, string, string][] = [
   ["most-run", "Most often run", "Tasks that ran most often first. The top one runs again as soon as it's done."],
 ];
 
-/** What agents get when they ask for the next task: the one on top. */
-export function DueTasks() {
-  const open = useStore((s) => s.dueOpen);
-  return open && <List />;
-}
+const ago = (ms: number) => (timeAgo(ms) === "now" ? "just now" : `${timeAgo(ms)} ago`);
+const row = "mb-0.5 flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left";
+const rowLook = (selected: boolean) => (selected ? "bg-bg-active" : "hover:bg-bg-hover");
 
-function List() {
-  const set = useStore((s) => s.set);
+/** What agents did and you haven't looked at, what they're at, and what they get next: the one on top. */
+export function DueTasks() {
   const due = useStore((s) => s.due);
-  const load = useStore((s) => s.loadDue);
-  const setOrder = useStore((s) => s.setDueOrder);
-  const arrange = useStore((s) => s.arrangeDue);
+  const at = useStore((s) => s.dueAt);
+  const set = useStore((s) => s.set);
   const settings = useStore((s) => s.settings);
   const tasks = useStore((s) => s.tasks);
   const runs = useStore((s) => s.runs);
-  const actionItems = useStore((s) => s.actionItems);
+  const inFocus = useStore(focusedSpace);
+  const setOrder = useStore((s) => s.setDueOrder);
+  const arrange = useStore((s) => s.arrangeDue);
   const list = useRef<HTMLOListElement>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 
-  useEffect(() => void load(), [load, tasks, runs, actionItems]);
-  // Smart order changes as tasks wait.
-  useEffect(() => {
-    const timer = setInterval(() => void load(), 60_000);
-    return () => clearInterval(timer);
-  }, [load]);
-
-  const close = () => set({ dueOpen: false });
-  const running = runs.filter((r) => runState(r, settings.runExpiryMinutes) === "running");
-  const toReview = runs.filter((r) => runState(r, settings.runExpiryMinutes) === "review");
-  const withoutPrompt = tasks.filter((t) => !t.agentPrompt).length;
+  const taskOf = (id: string) => tasks.find((t) => t.id === id && (!inFocus || t.spaceId === inFocus));
+  const inState = (state: "review" | "running") =>
+    runs.flatMap((run) => {
+      const task = runState(run, settings.runExpiryMinutes) === state && taskOf(run.taskId);
+      return task ? [{ run, task }] : [];
+    });
+  const toReview = inState("review");
+  const running = inState("running");
+  const all = due && !("error" in due) ? due.tasks : [];
+  // Each keeps its place among all of them.
+  const queue = all.flatMap((one, index) => {
+    const task = taskOf(one.taskId);
+    return task ? [{ due: one, index, task }] : [];
+  });
+  const slots = due && !("error" in due) ? due.slots : 0;
   const order = due && !("error" in due) ? due.order : null;
+  const withoutPrompt = tasks.filter((t) => !t.agentPrompt && (!inFocus || t.spaceId === inFocus)).length;
 
-  /** Where in the list a drop at this point puts a task: before the row it's in the upper half of. */
-  const at = (from: number, x: number, y: number) => {
+  const openRuns = [...toReview, ...running];
+  const taskId = at && ("taskId" in at ? at.taskId : null);
+  const runId = at && ("runId" in at ? at.runId : null);
+  const chosenRun = openRuns.find(({ run }) => run.id === runId || run.taskId === taskId);
+  const chosenTask = queue.find(({ task }) => task.id === taskId);
+  const shownRun = chosenRun ?? (chosenTask ? undefined : openRuns[0]);
+  const shownTask = shownRun ? undefined : (chosenTask ?? queue[0]);
+
+  /** Where among those listed a drop at this point puts a task: before the row it's in the upper half of. */
+  const placeAt = (from: number, x: number, y: number) => {
     const box = list.current?.getBoundingClientRect();
     if (!box || x < box.left || x > box.right || y < box.top - 24 || y > box.bottom + 24) return null;
-    const rows = [...list.current!.querySelectorAll("[data-due]")].map((row) => row.getBoundingClientRect());
-    const before = rows.findIndex((row) => y < row.top + row.height / 2);
+    const rows = [...list.current!.querySelectorAll("[data-row]")].map((el) => el.getBoundingClientRect());
+    const before = rows.findIndex((r) => y < r.top + r.height / 2);
     const to = before < 0 ? rows.length : before;
     return to === from || to === from + 1 ? null : to;
   };
-  const move = (from: number, to: number) => {
-    if (!due || "error" in due) return;
-    const ids = due.tasks.map((t) => t.taskId);
-    const [moved] = ids.splice(from, 1);
-    ids.splice(to > from ? to - 1 : to, 0, moved);
+  /** Puts a task before another of those listed, or after the last of them. The ones not listed keep their order. */
+  const move = (id: string, to: number) => {
+    const ids = all.map((t) => t.taskId).filter((other) => other !== id);
+    const before = queue[to];
+    ids.splice(before ? ids.indexOf(before.task.id) : ids.indexOf(queue[queue.length - 1].task.id) + 1, 0, id);
     void arrange(ids);
   };
 
   return (
-    <Sheet open onClose={close} title="Due tasks" className="flex h-[85vh] w-[min(820px,calc(100vw-48px))] flex-col">
-      <p className="mt-0.5 text-[12px] text-fg-subtle">The next agent that asks gets the one on top.</p>
-      <div role="radiogroup" aria-label="Order" className="mt-3 -ml-2 flex flex-wrap">
-        {orders.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={value === order}
-            onClick={() => void setOrder(value)}
-            className={cn("h-7 rounded-md px-2 text-[12px]", value === order ? "bg-bg-active font-medium text-fg" : "text-fg-subtle hover:bg-bg-hover hover:text-fg")}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {order && (
-        <p className="mt-1.5 max-w-[70ch] text-[12px] leading-[18px] text-fg-subtle">
-          {orders.find(([value]) => value === order)![2]}
-          {order !== "manual" && " Drag a task to put them in your own order."}
-        </p>
-      )}
-      <p className="mt-1.5 max-w-[70ch] text-[12px] leading-[18px] text-fg-subtle">
-        At most {plural(settings.runLimit, "run")} may be open, which they are while in progress and until you've reviewed them. A task with an open run isn't due. Runs expire after {expiryText(settings.runExpiryMinutes)}.{" "}
-        <button type="button" onClick={() => set({ dueOpen: false, settingsOf: "general" })} className="text-fg-muted underline decoration-fg-faint underline-offset-2 hover:text-fg">
-          Change in Settings
-        </button>
-      </p>
+    <>
+      <ViewHeader title="Due tasks">
+        <OpenRuns />
+        <Button className="text-fg-subtle" onClick={() => set({ history: { taskId: null } })}>
+          <History className="size-3.5" /> Run history
+        </Button>
+      </ViewHeader>
+      <div className="relative flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-3 pb-8">
+          {toReview.length > 0 && (
+            <section className="mb-4">
+              <h2 className={listTitle}>To review</h2>
+              {toReview.map(({ run, task }) => (
+                <RunRow key={run.id} run={run} task={task} selected={run === shownRun?.run}>
+                  <span className="block">done {ago(run.completedAt!)}</span>
+                  {run.suggestions.length > 0 && <span className="mt-0.5 block">{plural(run.suggestions.length, "suggestion")}</span>}
+                </RunRow>
+              ))}
+            </section>
+          )}
+          {running.length > 0 && (
+            <section className="mb-4">
+              <h2 className={listTitle}>In progress</h2>
+              {running.map(({ run, task }) => (
+                <RunRow key={run.id} run={run} task={task} selected={run === shownRun?.run}>
+                  started {ago(run.startedAt)}
+                </RunRow>
+              ))}
+            </section>
+          )}
 
-      <div className="mt-3 -mx-5 -mb-5 min-h-0 flex-1 overflow-y-auto border-t border-border-subtle px-3 py-2">
-        {!due ? (
-          <p className="p-2 text-[13px] text-fg-subtle">Reading what's due…</p>
-        ) : "error" in due ? (
-          <p role="alert" className="p-2 text-[13px] break-words text-del">
-            {due.error}
-          </p>
-        ) : due.tasks.length ? (
-          <>
-            {due.slots === 0 && (
-              <p className="p-2 text-[13px] text-fg-subtle">
-                Nothing is due: {due.open} of {settings.runLimit} runs are open. Review some, and agents go on with what waits.
+          <section>
+            <div className="flex items-center gap-2 pr-2.5">
+              <h2 className={cn(listTitle, "flex-1")}>Up next</h2>
+              {order && (
+                <label className="flex items-center gap-2 text-[12px] text-fg-subtle">
+                  Order
+                  <select value={order} onChange={(e) => void setOrder(e.target.value as DueOrder)} className="h-7 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted">
+                    {orders.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {order && (
+              <p className="max-w-[70ch] px-2.5 pb-2 text-[12px] leading-[18px] text-fg-subtle">
+                {orders.find(([value]) => value === order)![2]}
+                {order !== "manual" && " Drag a task to put them in your own order."}
               </p>
             )}
-            <ol ref={list} aria-label="Tasks with an agent prompt" className="relative">
-              {due.tasks.map((one, i) => (
-                <Row
-                  key={one.taskId}
-                  due={one}
-                  index={i}
-                  waiting={i >= due.slots}
-                  waitingFirst={i === due.slots && i > 0}
-                  task={tasks.find((t) => t.id === one.taskId)}
-                  at={(x, y) => at(i, x, y)}
-                  show={setDropAt}
-                  drop={(to) => move(i, to)}
-                  dropBefore={dropAt === i}
-                  dropAfter={dropAt === due.tasks.length && i === due.tasks.length - 1}
-                />
-              ))}
-            </ol>
-          </>
-        ) : (
-          <p className="p-2 text-[13px] text-fg-subtle">Nothing is due. A task is due while it has an agent prompt and no open run.</p>
-        )}
-
-        {toReview.length > 0 && (
-          <section className="mt-4">
-            <h3 className="px-2 pb-1 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">To review</h3>
-            {toReview.map((run) => (
-              <button
-                key={run.id}
-                type="button"
-                onClick={() => set({ dueOpen: false, history: { taskId: null, runId: run.id } })}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-bg-hover"
-              >
-                <RunIcon run={run} />
-                <span className="min-w-0 flex-1 truncate text-fg-muted">{tasks.find((t) => t.id === run.taskId)?.title}</span>
-                <span className="shrink-0 text-[11.5px] text-fg-subtle">done {run.completedAt && timeAgo(run.completedAt) === "now" ? "just now" : `${timeAgo(run.completedAt!)} ago`}</span>
-              </button>
-            ))}
+            {!due ? (
+              <p className="p-2.5 text-[13px] text-fg-subtle">Reading what's due…</p>
+            ) : "error" in due ? (
+              <p role="alert" className="p-2.5 text-[13px] break-words text-del">
+                {due.error}
+              </p>
+            ) : queue.length ? (
+              <ol ref={list} aria-label="Tasks with an agent prompt">
+                {queue.map(({ due: one, index, task }, i) => {
+                  const waiting = index >= slots;
+                  return (
+                    <li key={task.id} className="relative">
+                      {waiting && (i === 0 || queue[i - 1].index < slots) && (
+                        <div className="mx-2.5 my-2 flex items-center gap-2.5 text-[12px] text-fg-subtle">
+                          {toReview.length ? "Waiting until you review" : "Waiting for open runs"}
+                          <span className="h-px flex-1 bg-border" />
+                        </div>
+                      )}
+                      <DueRow
+                        due={one}
+                        task={task}
+                        place={index + 1}
+                        waiting={waiting}
+                        selected={task === shownTask?.task}
+                        at={(x, y) => placeAt(i, x, y)}
+                        show={setDropAt}
+                        drop={(to) => move(task.id, to)}
+                        dropBefore={dropAt === i}
+                        dropAfter={dropAt === queue.length && i === queue.length - 1}
+                      />
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <p className="p-2.5 text-[13px] text-fg-subtle">Nothing is due. A task is due while it has an agent prompt and no open run.</p>
+            )}
           </section>
-        )}
 
-        {running.length > 0 && (
-          <section className="mt-4">
-            <h3 className="px-2 pb-1 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Running</h3>
-            {running.map((run) => (
-              <div key={run.id} className="flex items-center gap-2.5 px-2 py-1.5 text-[13px]">
-                <RunIcon run={run} />
-                <span className="min-w-0 flex-1 truncate text-fg-muted">{tasks.find((t) => t.id === run.taskId)?.title}</span>
-                <span className="shrink-0 text-[11.5px] text-fg-subtle">
-                  {run.model} · started {timeAgo(run.startedAt) === "now" ? "just now" : `${timeAgo(run.startedAt)} ago`}
-                </span>
-              </div>
-            ))}
-          </section>
-        )}
-
-        <div className="mt-4 border-t border-border-subtle px-2 pt-3 pb-2 text-[12px] leading-[18px] text-fg-subtle">
-          {withoutPrompt > 0 && <p className="mb-1.5">{plural(withoutPrompt, "task")} without an agent prompt {withoutPrompt === 1 ? "is" : "are"} never due.</p>}
-          <p>
-            Agents ask with <code className="font-mono text-fg-muted">roshi task next --model &lt;model&gt;</code> and hand in with{" "}
-            <code className="font-mono text-fg-muted">roshi task done &lt;run&gt;</code>. <code className="font-mono text-fg-muted">roshi help</code> says more.
-          </p>
+          <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
+            {withoutPrompt > 0 && (
+              <p className="mb-1.5">
+                {plural(withoutPrompt, "task")} without an agent prompt {withoutPrompt === 1 ? "is" : "are"} never due.
+              </p>
+            )}
+            <p>
+              Agents ask with <code className="font-mono text-fg-muted">roshi task next --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi task done &lt;run&gt;</code>.{" "}
+              <code className="font-mono text-fg-muted">roshi help</code> says more.
+            </p>
+          </div>
         </div>
+
+        <section aria-label="Details" className="flex min-w-0 flex-1 flex-col border-l border-border-subtle">
+          {shownRun && <RunDetail key={shownRun.run.id} {...shownRun} footer={toReview.includes(shownRun) ? <Review run={shownRun.run} /> : undefined} />}
+          {shownTask && <TaskDetail key={shownTask.task.id} {...shownTask} slots={slots} doNext={() => void arrange([shownTask.task.id, ...all.map((t) => t.taskId).filter((id) => id !== shownTask.task.id)])} />}
+        </section>
+        <SaveError />
       </div>
-      <SaveError />
-      {/* Last, so that the dialog opens with the order in focus. */}
-      <IconButton label="Close" shortcut="Esc" className="absolute top-4 right-4" onClick={close}>
-        <X className="size-4" />
-      </IconButton>
-    </Sheet>
+    </>
   );
 }
 
-const row = "flex items-start gap-2 rounded-lg py-2 pr-2.5 pl-1";
+/** How many runs are open of how many may be, and the way to change that. */
+function OpenRuns() {
+  const settings = useStore((s) => s.settings);
+  const open = useStore((s) => (s.due && !("error" in s.due) ? s.due.open : null));
+  const set = useStore((s) => s.set);
+  if (open === null) return null;
+  return (
+    <Tooltip label={`A run is open while it's in progress and until you've reviewed it. At the limit, agents get no new task. Runs expire after ${expiryText(settings.runExpiryMinutes)}.`}>
+      <Button className="text-fg-subtle" onClick={() => set({ settingsOf: "general" })}>
+        {settings.runLimit <= 12 && (
+          <span aria-hidden className="flex gap-[3px]">
+            {Array.from({ length: settings.runLimit }, (_, i) => (
+              <span key={i} className={cn("h-2 w-3 rounded-[2px]", i < open ? "bg-accent" : "border border-border-strong")} />
+            ))}
+          </span>
+        )}
+        <span className="tabular">
+          {open} of {settings.runLimit} runs open
+        </span>
+      </Button>
+    </Tooltip>
+  );
+}
 
-function Row({
+function RunRow({ run, task, selected, children }: { run: Run; task: Task; selected: boolean; children: ReactNode }) {
+  const set = useStore((s) => s.set);
+  return (
+    <button type="button" data-row aria-current={selected} onClick={() => set({ dueAt: { runId: run.id } })} className={cn(row, rowLook(selected))}>
+      <span className="grid h-[18px] w-6 shrink-0 place-items-center">
+        <RunIcon run={run} className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="mb-0.5 block text-[13px] leading-[18px] font-medium break-words text-fg">{task.title}</span>
+        <TaskPlace task={task} />
+      </span>
+      <span className="shrink-0 text-right text-[12px] leading-[18px] text-fg-subtle">{children}</span>
+    </button>
+  );
+}
+
+function DueRow({
   due,
-  index,
-  waiting,
-  waitingFirst,
   task,
+  place,
+  waiting,
+  selected,
   at,
   show,
   drop,
@@ -200,57 +252,149 @@ function Row({
   dropAfter,
 }: {
   due: DueTask;
-  index: number;
+  task: Task;
+  place: number;
   /** Past as many as more runs may be open. */
   waiting: boolean;
-  waitingFirst: boolean;
-  task: Task | undefined;
+  selected: boolean;
   at: (x: number, y: number) => number | null;
   show: (to: number | null) => void;
   drop: (to: number) => void;
   dropBefore: boolean;
   dropAfter: boolean;
 }) {
-  const spaces = useStore((s) => s.spaces);
-  const areas = useStore((s) => s.areas);
-  const { ghost, handlers } = useDrag<number>({ at, show: (to) => show(to), drop });
-  if (!task) return null;
-  const where = [spaces.find((s) => s.id === task.spaceId)?.name, areas.find((a) => a.id === task.areaId)?.name].filter(Boolean).join(" · ");
-  const ran = due.lastRunAt === null ? "Never run" : `${plural(due.runs, "run")}, the last ${timeAgo(due.lastRunAt) === "now" ? "just now" : `${timeAgo(due.lastRunAt)} ago`}`;
+  const set = useStore((s) => s.set);
+  const { ghost, handlers, endsDrag } = useDrag<number>({ at, show: (to) => show(to), drop });
   const text = (
     <>
-      <span className="tabular mt-px w-5 shrink-0 text-right text-[12px] text-fg-faint">{index + 1}</span>
-      <GripVertical className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
-      <span className="min-w-0 flex-1">
-        <span className="block text-[13px] leading-[18px] break-words text-fg-muted">{task.title}</span>
-        <span className="mt-0.5 block truncate text-[11.5px] text-fg-subtle">{where}</span>
+      <span className={cn("tabular grid h-[18px] w-6 shrink-0 place-items-center text-[12px]", waiting ? "text-fg-subtle" : "font-semibold text-accent")}>
+        <span className="group-hover/due:hidden">{place}</span>
+        <GripVertical className="hidden size-3.5 text-fg-subtle group-hover/due:block" />
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-0.5 text-[11.5px] text-fg-subtle">
+      <span className="min-w-0 flex-1">
+        <span className={cn("mb-0.5 block text-[13px] leading-[18px] break-words", waiting ? "text-fg-muted" : "font-medium text-fg")}>{task.title}</span>
+        <TaskPlace task={task} />
+      </span>
+      <span className="flex shrink-0 flex-col items-end gap-0.5 text-[12px] leading-[18px] text-fg-subtle">
         <span className="flex items-center gap-2">
           {due.explores && (
-            <span title="Every fifth task explores the one that hasn't run in the longest time" className="flex items-center gap-1 rounded-full bg-accent/15 px-1.5 text-accent">
+            <span className="flex items-center gap-1 rounded-full bg-accent-soft px-1.5 text-accent">
               <Compass className="size-3" /> Explores
             </span>
           )}
-          {ran}
+          {due.lastRunAt === null ? "Never run" : `ran ${ago(due.lastRunAt)}`}
         </span>
         {due.actionItems > 0 && <span>{plural(due.actionItems, "action item")}</span>}
       </span>
     </>
   );
   return (
-    <li data-due className="relative">
-      {waitingFirst && <div className="mx-2 mt-2 mb-1 border-t border-border-subtle pt-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Waiting for open runs</div>}
-      {dropBefore && <span aria-hidden className="absolute -top-px right-2 left-2 h-0.5 rounded-full bg-accent" />}
-      <div {...handlers} aria-roledescription="draggable" className={cn(row, "cursor-grab hover:bg-bg-hover", index === 0 && !waiting && "bg-bg-active/60", waiting && "opacity-55", ghost && "opacity-40")}>
+    <div className="relative">
+      {dropBefore && <span aria-hidden className="absolute -top-0.5 right-2 left-2 h-0.5 rounded-full bg-accent" />}
+      <button
+        type="button"
+        data-row
+        aria-current={selected}
+        aria-roledescription="draggable"
+        {...handlers}
+        onClick={(e) => endsDrag(e) || set({ dueAt: { taskId: task.id } })}
+        className={cn(row, "group/due", rowLook(selected), ghost && "opacity-40")}
+      >
         {text}
-      </div>
-      {dropAfter && <span aria-hidden className="absolute right-2 -bottom-px left-2 h-0.5 rounded-full bg-accent" />}
+      </button>
+      {dropAfter && <span aria-hidden className="absolute right-2 -bottom-0.5 left-2 h-0.5 rounded-full bg-accent" />}
       {ghost && (
-        <Ghost style={ghost} className={cn(row, "rounded-lg border bg-bg")}>
+        <Ghost style={ghost} className={cn(row, "border bg-bg")}>
           {text}
         </Ghost>
       )}
-    </li>
+    </div>
+  );
+}
+
+const foot = "flex items-center gap-2 border-t border-border-subtle px-5 py-3";
+
+/** Marks a run as reviewed, and says what that makes room for. */
+function Review({ run }: { run: Run }) {
+  const set = useStore((s) => s.set);
+  const setReviewed = useStore((s) => s.setRunReviewed);
+  const limit = useStore((s) => s.settings.runLimit);
+  const next = useStore((s) => {
+    if (!s.due || "error" in s.due || s.due.open > limit) return undefined;
+    const id = s.due.tasks[s.due.slots]?.taskId;
+    return s.tasks.find((t) => t.id === id)?.title;
+  });
+  return (
+    <div className={foot}>
+      <p className="min-w-0 flex-1 text-[12px] leading-[18px] text-fg-subtle">{next && `This lets agents take “${next}”.`}</p>
+      <Button
+        variant="primary"
+        onClick={() => {
+          // On to the next one.
+          set({ dueAt: null });
+          void setReviewed(run.id, true);
+        }}
+      >
+        Mark as reviewed
+      </Button>
+    </div>
+  );
+}
+
+/** A task that waits for an agent: why it's where it is, what the agent is told, and how it went before. */
+function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: Task; index: number; slots: number; doNext: () => void }) {
+  const set = useStore((s) => s.set);
+  const focusSpace = useStore((s) => s.focusSpace);
+  const showBoard = useStore((s) => s.showBoard);
+  const allRuns = useStore((s) => s.runs);
+  const runs = allRuns.filter((r) => r.taskId === task.id);
+  const why =
+    index >= slots
+      ? `Number ${index + 1} in line. It waits until fewer runs are open.`
+      : `Due now. ${index === 0 ? "The next agent that asks gets this task." : `An agent gets it after ${plural(index, "other")}.`}`;
+  const title = "text-[13px] font-semibold text-fg";
+  return (
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-7">
+        <h2 className="selectable mb-1.5 text-[16px] leading-[22px] font-semibold break-words text-fg">{task.title}</h2>
+        <TaskPlace task={task} />
+        <p className="mt-4 max-w-[62ch] text-[13px] leading-5 text-fg-muted">
+          {why}
+          {due.explores && " It's on top to try what hasn't run in the longest time."}
+        </p>
+        {task.notes && <Markdown text={task.notes} className="selectable mt-3 max-w-[70ch] text-[13px] leading-5 text-fg-muted" />}
+        <div className="mt-5 mb-1.5 flex items-center justify-between">
+          <h3 className={title}>Agent prompt</h3>
+          <Button className="text-fg-subtle" onClick={() => set({ promptOf: task.id })}>
+            <Bot className="size-3.5" /> Edit
+          </Button>
+        </div>
+        <div className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 font-mono text-[12px] leading-5 break-words whitespace-pre-wrap text-fg-muted">{task.agentPrompt}</div>
+        <h3 className={cn(title, "mt-6 mb-1")}>Runs</h3>
+        {runs.length === 0 && <p className="text-[13px] text-fg-subtle">No agent has run this task yet.</p>}
+        {runs.map((run) => (
+          <button key={run.id} type="button" onClick={() => set({ history: { taskId: task.id, runId: run.id } })} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-bg-hover">
+            <RunIcon run={run} />
+            <span className="min-w-0 flex-1 truncate text-fg-muted">{run.completedAt === null ? "Expired before it was handed in" : <Markdown text={firstLine(run.result)} className="truncate [&_*]:inline" />}</span>
+            <span className="shrink-0 text-[12px] text-fg-subtle">{ago(run.startedAt)}</span>
+          </button>
+        ))}
+      </div>
+      <div className={cn(foot, "justify-end")}>
+        <Button
+          onClick={() => {
+            focusSpace(task.spaceId);
+            showBoard();
+          }}
+        >
+          <Scan className="size-3.5" /> Show on board
+        </Button>
+        {index > 0 && (
+          <Button variant="outline" onClick={doNext}>
+            Do this next
+          </Button>
+        )}
+      </div>
+    </>
   );
 }

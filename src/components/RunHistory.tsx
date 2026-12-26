@@ -1,5 +1,5 @@
 import { Check, CircleCheck, CircleDot, FileCode, LoaderCircle, Plus, TimerOff, X } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn, duration, plural, runState, timeAgo, type RunState } from "../lib/utils";
 import { useStore } from "../store";
@@ -97,8 +97,8 @@ function RunRow({ run, task, selected, onClick }: { run: Run; task: Task; select
   );
 }
 
-/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. */
-function RunDetail({ run, task }: { run: Run; task: Task }) {
+/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. A `footer` takes the place of the button that marks it as reviewed. */
+export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?: ReactNode }) {
   const [artifact, setArtifact] = useState<string | null>(null);
   const state = useRunState(run);
   const expiry = useStore((s) => s.settings.runExpiryMinutes);
@@ -109,7 +109,7 @@ function RunDetail({ run, task }: { run: Run; task: Task }) {
       <div className="border-b border-border-subtle px-5 pt-4">
         <div className="flex items-start gap-3">
           <h2 className="selectable min-w-0 flex-1 text-[15px] leading-5 font-semibold text-fg">{task.title}</h2>
-          {state === "review" && (
+          {state === "review" && !footer && (
             <Button variant="outline" className="-mt-1 shrink-0" onClick={() => void setReviewed(run.id, true)}>
               <CircleCheck className="size-3.5 text-add" /> Mark as reviewed
             </Button>
@@ -148,7 +148,7 @@ function RunDetail({ run, task }: { run: Run; task: Task }) {
       </div>
       {artifact ? (
         // An agent wrote it: it can run its scripts, but as a page of no origin, which can't reach the app.
-        <iframe key={artifact} title={artifact} src={api.artifactUrl(run.id, artifact)} sandbox="allow-scripts" className="min-h-0 w-full flex-1 rounded-br-xl bg-white" />
+        <iframe key={artifact} title={artifact} src={api.artifactUrl(run.id, artifact)} sandbox="allow-scripts" className={cn("min-h-0 w-full flex-1 bg-white", !footer && "rounded-br-xl")} />
       ) : (
         <div className="selectable min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px] leading-5 text-fg-muted">
           {state === "expired" ? (
@@ -168,6 +168,7 @@ function RunDetail({ run, task }: { run: Run; task: Task }) {
           )}
         </div>
       )}
+      {footer}
     </div>
   );
 }
@@ -176,7 +177,7 @@ function RunDetail({ run, task }: { run: Run; task: Task }) {
 function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
   const item = useStore((s) => s.actionItems.find((a) => a.suggestionId === suggestion.id));
   const add = useStore((s) => s.addSuggestion);
-  const set = useStore((s) => s.set);
+  const show = useStore((s) => s.showActions);
   const [busy, setBusy] = useState(false);
   const onAdd = async () => {
     setBusy(true);
@@ -191,7 +192,7 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
         {suggestion.description && <Markdown text={suggestion.description} className="mt-1 text-[12px] leading-[18px] text-fg-subtle" />}
       </div>
       {item ? (
-        <Button onClick={() => set({ history: null, actionList: { id: item.id } })}>
+        <Button onClick={() => show(item.id)}>
           <Check className="size-3.5 text-add" /> Added
         </Button>
       ) : (

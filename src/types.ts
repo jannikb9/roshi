@@ -164,6 +164,9 @@ export type Editing = { id: string; fresh?: boolean } & (
 
 export type Focus = { type: "board" } | { type: "space"; id: string } | { type: "item"; id: string };
 
+/** What fills the window: where work is defined, where it's run and reviewed, and what came of it. */
+export type View = "board" | "due" | "actions";
+
 /** How the due tasks are ordered. The next agent that asks gets the one on top. */
 export type DueOrder = "smart" | "manual" | "most-action-items" | "least-run" | "most-run";
 

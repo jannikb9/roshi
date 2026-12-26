@@ -1,6 +1,6 @@
-import { Bot, CircleDashed, Ellipsis, History } from "lucide-react";
+import { Bot, CircleDashed, Clock, Ellipsis, History, ListTodo } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
-import { cn, plural, runState } from "../lib/utils";
+import { cn, runState } from "../lib/utils";
 import { useStore, type Place } from "../store";
 import type { Task } from "../types";
 import { Editable } from "./Editable";
@@ -51,13 +51,15 @@ function placeAt(x: number, y: number, task: Task): Place | null {
 const card = "flex items-start gap-2 rounded-lg border bg-bg px-3 py-2.5 text-left";
 const title = "text-[13px] leading-[18px] font-medium text-fg";
 const notes = "mt-1 text-[12px] leading-[17px] text-fg-subtle";
-const marker = "flex items-center gap-1 text-[11px] leading-4 text-fg-subtle hover:text-fg";
+const marker = "flex items-center gap-1 text-[11px] leading-4 hover:text-fg";
 
 /** A task that was created and that nothing has worked on. Clicking it writes in it, dragging it moves it to another group. */
 export function TaskCard({ task }: { task: Task }) {
   const edit = useStore((s) => s.edit);
   const editing = useStore((s) => (s.editing?.type === "task" && s.editing.id === task.id ? s.editing : null));
   const set = useStore((s) => s.set);
+  const showDue = useStore((s) => s.showDue);
+  const showActions = useStore((s) => s.showActions);
   const update = useStore((s) => s.updateTask);
   const { ghost, handlers, endsDrag } = useDrag<Place>({
     at: (x, y) => placeAt(x, y, task),
@@ -70,7 +72,9 @@ export function TaskCard({ task }: { task: Task }) {
     if (endsDrag(e)) return;
     const on = e.target as HTMLElement;
     if (on.closest("[data-prompt]")) return set({ promptOf: task.id });
-    if (on.closest("[data-runs]")) return set({ history: { taskId: task.id } });
+    if (on.closest("[data-due]")) return showDue({ taskId: task.id });
+    const todo = on.closest<HTMLElement>("[data-todo]")?.dataset.todo;
+    if (todo) return showActions(todo);
     edit({ type: "task", id: task.id, field: on.closest("[data-notes]") ? "notes" : "title" });
   };
   return (
@@ -94,6 +98,11 @@ function TaskText({ task }: { task: Task }) {
   const expiry = useStore((s) => s.settings.runExpiryMinutes);
   // The one it's waiting on: in progress, or to review.
   const open = runs.find((r) => ["running", "review"].includes(runState(r, expiry)));
+  const due = useStore((s) => (s.due && !("error" in s.due) ? s.due : null));
+  const place = due ? due.tasks.findIndex((t) => t.taskId === task.id) : -1;
+  const slots = due?.slots ?? 0;
+  const actionItems = useStore((s) => s.actionItems);
+  const todo = actionItems.filter((item) => !item.doneAt && runs.some((r) => r.suggestions.some((one) => one.id === item.suggestionId)));
   return (
     <>
       <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
@@ -104,21 +113,28 @@ function TaskText({ task }: { task: Task }) {
             <Markdown text={task.notes} className={cn(notes, "line-clamp-3")} />
           </span>
         )}
-        {(task.agentPrompt || runs.length > 0) && (
-          <span className="mt-1.5 flex gap-3">
-            {task.agentPrompt && (
-              <span data-prompt className={marker}>
-                <Bot className="size-3.5" /> Agent prompt
+        <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+          {open ? (
+            <span data-due className={cn(marker, "text-accent")}>
+              <RunIcon run={open} /> {stateLabel[runState(open, expiry)]}
+            </span>
+          ) : !task.agentPrompt ? (
+            <span data-prompt className={cn(marker, "text-fg-subtle")}>
+              <Bot className="size-3.5" /> No agent prompt
+            </span>
+          ) : (
+            place >= 0 && (
+              <span data-due className={cn(marker, place < slots ? "text-fg" : "text-fg-subtle")}>
+                <Clock className="size-3.5" /> {place < slots ? "Due now" : `Number ${place + 1} in line`}
               </span>
-            )}
-            {runs.length > 0 && (
-              <span data-runs className={marker}>
-                {open ? <RunIcon run={open} /> : <History className="size-3.5" />}
-                {open ? stateLabel[runState(open, expiry)] : plural(runs.length, "run")}
-              </span>
-            )}
-          </span>
-        )}
+            )
+          )}
+          {todo.length > 0 && (
+            <span data-todo={todo[0].id} className={cn(marker, "text-fg-subtle")}>
+              <ListTodo className="size-3.5" /> {todo.length} to do
+            </span>
+          )}
+        </span>
       </span>
     </>
   );

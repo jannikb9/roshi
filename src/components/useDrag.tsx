@@ -58,7 +58,7 @@ export function useDrag<Place>(on: { at: (x: number, y: number) => Place | null;
       // Looked up again: the board may have been scrolled under a pointer that stood still.
       const to = press.current && dragged.current ? on.at(e.clientX, e.clientY) : null;
       stop();
-      if (to) on.drop(to);
+      if (to !== null) on.drop(to);
     },
     onPointerCancel: stop,
   };

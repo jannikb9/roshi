@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, isTauri } from "./lib/api";
 import * as mock from "./mock";
-import type { ActionItem, Area, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, LinearConnection, LinearLocked } from "./types";
+import type { ActionItem, Area, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -24,6 +24,9 @@ export interface Slot {
   before: string | null;
 }
 
+/** What's open among the due tasks: a run in progress or to review, or a task that waits for one. */
+export type DueAt = { runId: string } | { taskId: string };
+
 interface State {
   spaces: Space[];
   areas: Area[];
@@ -44,7 +47,11 @@ interface State {
   paused: boolean;
   now: number;
 
+  view: View;
+  /** The problem space in focus is also the one the due tasks and action items are narrowed to. */
   focus: Focus;
+  /** Only the action items that came from no problem space. */
+  handWritten: boolean;
   /** Bumped to fly to the focus again (after panning away from it). */
   flight: number;
   filter: "all" | Kind;
@@ -57,13 +64,14 @@ interface State {
   /** Set while the run history is open: of one task, or with `null` of all. It opens at a run, or at the latest. */
   history: { taskId: string | null; runId?: string } | null;
   settings: Settings;
-  /** What's due, while the list is open: the next first. */
+  /** What's due: the next first. Nothing until it's read. */
   due: Due | { error: string } | null;
-  dueOpen: boolean;
+  /** The run or the task that's open among the due tasks, or with `null` the first. */
+  dueAt: DueAt | null;
   /** Set while Settings is open, at that part. */
   settingsOf: SettingsSection | null;
-  /** Set while the action items are open: at one of them, or at the first. The title of a `fresh` one is there to be typed over. */
-  actionList: { id: string | null; fresh?: boolean } | null;
+  /** The action item that's open, or with `null` the first. The title of a `fresh` one is there to be typed over. */
+  actionAt: { id: string; fresh?: boolean } | null;
   /** Whether a task is being dragged, and where it would go if it were dropped now. */
   dragging: boolean;
   dropAt: Place | null;
@@ -78,6 +86,11 @@ interface State {
 
   load: () => Promise<void>;
   tick: () => void;
+  /** These show a view, at one of what it lists if given. It shows all problem spaces if the one in focus would hide that. */
+  showBoard: () => void;
+  showDue: (at?: DueAt) => void;
+  showActions: (id?: string) => void;
+  showHandWritten: () => void;
   focusBoard: () => void;
   focusSpace: (id: string) => void;
   focusItem: (id: string) => void;
@@ -131,7 +144,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "promptOf" | "history" | "actionList" | "dueOpen" | "settingsOf" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -207,6 +220,13 @@ export function focusedSpace(s: Pick<State, "focus" | "items" | "areas">): strin
   return null;
 }
 
+/** The run that suggested an action item and the task it was of, unless the item was written by hand or the task is gone. */
+export function sourceOf(s: Pick<State, "runs" | "tasks">, item: Pick<ActionItem, "suggestionId">): { run: Run; task: Task } | null {
+  const run = item.suggestionId === null ? undefined : s.runs.find((r) => r.suggestions.some((suggestion) => suggestion.id === item.suggestionId));
+  const task = run && s.tasks.find((t) => t.id === run.taskId);
+  return task ? { run, task } : null;
+}
+
 const HOUR = 3_600_000;
 
 /** Which reading of the due tasks is the latest: one that comes back after a later one is dropped. */
@@ -276,7 +296,9 @@ export const useStore = create<State>((set, get) => {
   paused: false,
   now: Date.now(),
 
+  view: "board",
   focus: { type: "board" },
+  handWritten: false,
   flight: 0,
   filter: "all",
   showResolved: false,
@@ -285,10 +307,10 @@ export const useStore = create<State>((set, get) => {
   editing: null,
   promptOf: null,
   history: null,
-  actionList: null,
+  dueAt: null,
+  actionAt: null,
   settings: { runLimit: 5, runExpiryMinutes: 240 },
   due: null,
-  dueOpen: false,
   settingsOf: null,
   dragging: false,
   dropAt: null,
@@ -361,8 +383,27 @@ export const useStore = create<State>((set, get) => {
       return { now, items, tasks, runs, holding, log: [...s.log, ...log].slice(-200) };
     }),
 
-  focusBoard: () => set((s) => ({ focus: { type: "board" }, flight: s.flight + 1 })),
-  focusSpace: (id) => set((s) => ({ focus: { type: "space", id }, flight: s.flight + 1 })),
+  showBoard: () => set({ view: "board", handWritten: false }),
+  showDue: (at) => {
+    const s = get();
+    const taskId = at && ("taskId" in at ? at.taskId : s.runs.find((r) => r.id === at.runId)?.taskId);
+    const inFocus = focusedSpace(s);
+    if (taskId && inFocus && s.tasks.find((t) => t.id === taskId)?.spaceId !== inFocus) s.focusBoard();
+    set({ view: "due", handWritten: false, history: null, ...(at && { dueAt: at }) });
+  },
+  showActions: (id) => {
+    const s = get();
+    const item = s.actionItems.find((a) => a.id === id);
+    const inFocus = focusedSpace(s);
+    if (item && ((inFocus && sourceOf(s, item)?.task.spaceId !== inFocus) || s.handWritten)) s.focusBoard();
+    set({ view: "actions", history: null, ...(item && { actionAt: { id: item.id } }) });
+  },
+  showHandWritten: () => {
+    get().focusBoard();
+    set({ handWritten: true });
+  },
+  focusBoard: () => set((s) => ({ focus: { type: "board" }, handWritten: false, flight: s.flight + 1 })),
+  focusSpace: (id) => set((s) => ({ focus: { type: "space", id }, handWritten: false, flight: s.flight + 1 })),
   focusItem: (id) =>
     set((s) => ({
       focus: { type: "item", id },
@@ -446,20 +487,20 @@ export const useStore = create<State>((set, get) => {
   createSpace: async () => {
     const space = await created(() => api.saveSpace(null, { name: "New problem space", question: "", color: "gray" }));
     if (!space) return;
-    set((s) => ({ spaces: [...s.spaces, space], editing: { type: "space", id: space.id, field: "name", fresh: true } }));
+    set((s) => ({ view: "board", spaces: [...s.spaces, space], editing: { type: "space", id: space.id, field: "name", fresh: true } }));
     get().focusSpace(space.id);
   },
   createArea: async (given) => {
     const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
     if (!spaceId) return get().createSpace();
     const area = await created(() => api.saveArea(null, { spaceId, name: "New group", icon: "layers", color: "gray" }));
-    if (area) set((s) => ({ areas: [...s.areas, area], editing: { type: "area", id: area.id, fresh: true } }));
+    if (area) set((s) => ({ view: "board", areas: [...s.areas, area], editing: { type: "area", id: area.id, fresh: true } }));
   },
   createTask: async (given, areaId) => {
     const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
     if (!spaceId) return get().createSpace();
     const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New task", notes: "" }));
-    if (task) set((s) => ({ tasks: [...s.tasks, task], editing: { type: "task", id: task.id, field: "title", fresh: true } }));
+    if (task) set((s) => ({ view: "board", tasks: [...s.tasks, task], editing: { type: "task", id: task.id, field: "title", fresh: true } }));
   },
   updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
   updateArea: (id, change) => update("areas", id, change, (area) => api.saveArea(id, area)),
@@ -506,7 +547,8 @@ export const useStore = create<State>((set, get) => {
   loadDue: async () => {
     const asked = ++dueAsked;
     try {
-      const due = await api.dueTasks(get());
+      // In turn, so that it knows of the changes under way.
+      const due = await inTurn(() => api.dueTasks(get()));
       if (asked === dueAsked) set({ due });
     } catch (e) {
       if (asked === dueAsked) set({ due: { error: String(e) } });
@@ -546,7 +588,7 @@ export const useStore = create<State>((set, get) => {
     const before = get().runs.find((r) => r.id === id)?.reviewedAt ?? null;
     change(reviewed ? Date.now() : null);
     try {
-      await api.setRunReviewed(id, reviewed);
+      await inTurn(() => api.setRunReviewed(id, reviewed));
     } catch (e) {
       change(before);
       set({ saveError: `Couldn't keep that: ${e}` });
@@ -576,7 +618,10 @@ export const useStore = create<State>((set, get) => {
   },
   createActionItem: async () => {
     const item = await created(() => api.saveActionItem(null, { title: "New action item", description: "", priority: 0 }));
-    if (item) set((s) => ({ actionItems: [...s.actionItems, item], actionList: { id: item.id, fresh: true } }));
+    if (!item) return;
+    // It's from no problem space, so with one in focus it wouldn't be listed.
+    if (focusedSpace(get())) get().focusBoard();
+    set((s) => ({ view: "actions", actionItems: [...s.actionItems, item], actionAt: { id: item.id, fresh: true } }));
   },
   addSuggestion: async (suggestion) => {
     const item = await created(() => api.addSuggestion(suggestion));
