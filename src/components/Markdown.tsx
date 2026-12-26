@@ -1,8 +1,10 @@
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
 import { cn } from "../lib/utils";
+import { CheckBox } from "./ui";
 
-const elements = ["p", "br", "strong", "em", "code", "pre", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "a"];
+const elements = ["p", "br", "strong", "em", "code", "pre", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "a", "hr", "del", "input", "img", "table", "thead", "tbody", "tr", "th", "td"];
 
 const heading: Components["h1"] = ({ children }) => <p className="font-semibold text-fg">{children}</p>;
 
@@ -20,6 +22,33 @@ const components: Components = {
       {children}
     </ol>
   ),
+  li: ({ children, className }) => <li className={className === "task-list-item" ? "-ml-4 list-none" : undefined}>{children}</li>,
+  // Only ever a checklist's.
+  input: ({ checked }) => (
+    <span role="img" aria-label={checked ? "Done" : "Not done"} className="mr-1.5 inline-block align-[-2px]">
+      <CheckBox checked={!!checked} />
+    </span>
+  ),
+  hr: () => <hr className="border-border-subtle" />,
+  // Nothing is loaded from elsewhere, so it only says what's in it.
+  img: ({ alt, src }) => <span title={typeof src === "string" ? src : undefined}>{alt || "Image"}</span>,
+  // Only a table too wide even with its cells wrapped scrolls.
+  table: ({ children }) => (
+    <div className="overflow-x-auto rounded-md border border-border-subtle">
+      <table className="w-full border-collapse">{children}</table>
+    </div>
+  ),
+  tr: ({ children }) => <tr className="border-border-subtle in-[tbody]:border-t">{children}</tr>,
+  th: ({ children, style }) => (
+    <th style={style} className="bg-bg-inset px-2.5 py-1.5 text-left align-bottom font-semibold text-fg-muted">
+      {children}
+    </th>
+  ),
+  td: ({ children, style }) => (
+    <td style={style} className="px-2.5 py-1.5 align-top">
+      {children}
+    </td>
+  ),
   blockquote: ({ children }) => <blockquote className="space-y-2 border-l-2 border-border pl-2.5">{children}</blockquote>,
   code: ({ children }) => <code className="rounded-[5px] bg-bg-active px-1 py-px font-mono text-[85%]">{children}</code>,
   // Wraps its lines: scrolling over the board moves the board, so nothing on it can scroll itself.
@@ -34,11 +63,14 @@ const components: Components = {
   ),
 };
 
-/** A description's Markdown: the basics, with line breaks kept as they were typed. */
+// A single tilde is how agents write "about": ~5 min.
+const plugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkBreaks];
+
+/** A text's Markdown as GitHub has it, with line breaks kept as they were typed. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
     <div className={cn("space-y-2 break-words", className)}>
-      <ReactMarkdown remarkPlugins={[remarkBreaks]} allowedElements={elements} unwrapDisallowed components={components}>
+      <ReactMarkdown remarkPlugins={plugins} allowedElements={elements} unwrapDisallowed components={components}>
         {text}
       </ReactMarkdown>
     </div>
