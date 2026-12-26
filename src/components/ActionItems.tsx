@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import type { ActionItem } from "../types";
 import { SaveError, Sheet } from "./Dialogs";
 import { Editable } from "./Editable";
+import { KeychainNotice } from "./KeychainNotice";
 import { DeleteItem } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { priorities, PriorityIcon } from "./Priority";
@@ -163,6 +164,7 @@ function Linear({ item }: { item: ActionItem }) {
   const linear = useStore((s) => s.linear);
   const set = useStore((s) => s.set);
   const createTicket = useStore((s) => s.createTicket);
+  const loadLinear = useStore((s) => s.loadLinear);
   const [chosen, setChosen] = useState(() => localStorage.getItem(TEAM));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -190,6 +192,7 @@ function Linear({ item }: { item: ActionItem }) {
     );
   }
   if (!linear) return <p className="text-[12px] leading-7 text-fg-subtle">Asking Linear for your teams…</p>;
+  if ("locked" in linear) return <KeychainNotice />;
   if ("error" in linear || !linear.teams) {
     const toSettings = () => set({ actionList: null, settingsOf: "integrations" });
     return (
@@ -227,7 +230,13 @@ function Linear({ item }: { item: ActionItem }) {
               disabled={busy}
               onClick={() =>
                 void attempt(async () => {
-                  await createTicket(item.id, team.id);
+                  try {
+                    await createTicket(item.id, team.id);
+                  } catch (e) {
+                    // If macOS has to ask again, this says so.
+                    void loadLinear();
+                    throw e;
+                  }
                   localStorage.setItem(TEAM, team.id);
                 })
               }

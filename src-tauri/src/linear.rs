@@ -25,6 +25,8 @@ const PORT: u16 = 47615;
 /// Enough to list teams and create tickets in them.
 const SCOPES: &str = "read,issues:create";
 const LOGIN_GONE: &str = "Linear no longer accepts Roshi's login. Connect Linear again.";
+/// The credential is there, but macOS wants a password before Roshi may use it.
+const LOCKED: &str = "macOS needs your OK before Roshi can use Linear";
 const CANCELLED: &str = "Connecting Linear was cancelled";
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -71,6 +73,15 @@ pub struct Connection {
     via: &'static str,
 }
 
+/// What the app gets to know about Linear, unless it isn't connected.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Access {
+    Open(Connection),
+    /// It's connected, but macOS has to ask before Roshi may use the keychain.
+    Locked { locked: bool },
+}
+
 /// A login in the browser: its access lasts a day, and the refresh token gets the next one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Login {
@@ -82,29 +93,86 @@ struct Login {
 
 /// What Roshi gets into Linear with: one or the other, never both, in one keychain entry.
 /// An API key is kept as it is, a login as JSON.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Credential {
     Key(String),
     Login(Login),
 }
 
-fn saved() -> Result<Option<Credential>> {
-    match key_entry()?.get_password() {
-        Ok(text) => Ok(Some(match serde_json::from_str(&text) {
-            Ok(login) => Credential::Login(login),
-            Err(_) => Credential::Key(text),
-        })),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(keychain(e)),
+impl Credential {
+    /// Whether it's a login whose access is about to run out.
+    fn expiring(&self) -> bool {
+        matches!(self, Credential::Login(login) if login.expires - now_ms() < 60_000)
     }
 }
 
-fn keep(credential: &Credential) -> Result<()> {
-    let text = match credential {
+/// The credential once it's known, so that the keychain isn't read each time. Whoever uses the
+/// keychain holds on to this, as whether macOS may ask goes for the whole app.
+static KEPT: Mutex<Option<Credential>> = Mutex::new(None);
+
+/// Until the result is dropped, the keychain fails where macOS would otherwise ask for a password.
+#[cfg(target_os = "macos")]
+fn without_asking() -> Result<impl Drop> {
+    security_framework::os::macos::keychain::SecKeychain::disable_user_interaction().map_err(|e| format!("The keychain: {e}"))
+}
+
+/// Whether macOS has to ask first, or did and got a no. It asks again after each update of an app
+/// that isn't signed with a certificate.
+#[cfg(target_os = "macos")]
+fn needs_asking(e: &keyring::Error) -> bool {
+    const AUTH_FAILED: i32 = -25293;
+    const INTERACTION_NOT_ALLOWED: i32 = -25308;
+    const USER_CANCELED: i32 = -128;
+    let keyring::Error::PlatformFailure(e) = e else { return false };
+    e.downcast_ref::<security_framework::base::Error>().is_some_and(|e| [AUTH_FAILED, INTERACTION_NOT_ALLOWED, USER_CANCELED].contains(&e.code()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn without_asking() -> Result<()> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn needs_asking(_: &keyring::Error) -> bool {
+    false
+}
+
+/// Reads the keychain. macOS may only ask for a password with `ask`, which is for when Roshi has
+/// said that this will come. Without it, or when the answer is no, this fails with `LOCKED`.
+fn read(ask: bool) -> Result<Option<Credential>> {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let _quiet = if ask { None } else { Some(without_asking()?) };
+    let credential = match key_entry()?.get_password() {
+        Ok(text) => Some(match serde_json::from_str(&text) {
+            Ok(login) => Credential::Login(login),
+            Err(_) => Credential::Key(text),
+        }),
+        Err(keyring::Error::NoEntry) => None,
+        Err(e) if needs_asking(&e) => return Err(LOCKED.into()),
+        Err(e) => return Err(keychain(e)),
+    };
+    *kept = credential.clone();
+    Ok(credential)
+}
+
+/// One that's about to run out is read again, as the keychain has to be open to keep the next one.
+fn saved(ask: bool) -> Result<Option<Credential>> {
+    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match kept {
+        Some(credential) if !credential.expiring() => Ok(Some(credential)),
+        _ => read(ask),
+    }
+}
+
+fn keep(credential: Credential) -> Result<()> {
+    let text = match &credential {
         Credential::Key(key) => key.clone(),
         Credential::Login(login) => serde_json::to_string(login).map_err(|e| e.to_string())?,
     };
-    key_entry()?.set_password(&text).map_err(keychain)
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    key_entry()?.set_password(&text).map_err(keychain)?;
+    *kept = Some(credential);
+    Ok(())
 }
 
 /// One refresh at a time, so that the next one finds the token the last one got.
@@ -112,15 +180,16 @@ static REFRESHING: Mutex<()> = Mutex::new(());
 
 /// What goes in the Authorization header, and whether it's a login, with a login's access renewed
 /// when it's about to run out.
-fn authorization() -> Result<Option<(String, &'static str)>> {
+fn authorization(ask: bool) -> Result<Option<(String, &'static str)>> {
     let _one_at_a_time = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
-    match saved()? {
-        None => Ok(None),
-        Some(Credential::Key(key)) => Ok(Some((key, "key"))),
-        Some(Credential::Login(mut login)) => {
-            if login.expires - now_ms() < 60_000 {
+    let Some(credential) = saved(ask)? else { return Ok(None) };
+    let expiring = credential.expiring();
+    match credential {
+        Credential::Key(key) => Ok(Some((key, "key"))),
+        Credential::Login(mut login) => {
+            if expiring {
                 login = refresh(&oauth("token"), &login)?;
-                keep(&Credential::Login(login.clone()))?;
+                keep(Credential::Login(login.clone()))?;
             }
             Ok(Some((format!("Bearer {}", login.access), "login")))
         }
@@ -129,7 +198,7 @@ fn authorization() -> Result<Option<(String, &'static str)>> {
 
 /// Ends a kept login in Linear too, as far as Linear can be reached, before something else takes its place.
 fn end_login() {
-    if let Ok(Some(Credential::Login(login))) = saved() {
+    if let Ok(Some(Credential::Login(login))) = saved(false) {
         for (token, hint) in [(&login.refresh, "refresh_token"), (&login.access, "access_token")] {
             let _ = agent().post(oauth("revoke")).send_form([("token", token.as_str()), ("token_type_hint", hint)]);
         }
@@ -359,10 +428,17 @@ fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> R
 // ---------------------------------------------------------------------------------------------
 // Tauri commands
 
-/// The teams a ticket can go to, or nothing while Linear isn't connected.
+/// The teams a ticket can go to, or nothing while Linear isn't connected. macOS may only ask for the
+/// keychain's password with `ask`.
 #[tauri::command]
-pub async fn linear_teams() -> Result<Option<Connection>> {
-    with_store(|_| authorization()?.map(|(key, via)| Ok(Connection { teams: teams(&endpoint(), &key)?, via })).transpose()).await
+pub async fn linear_teams(ask: bool) -> Result<Option<Access>> {
+    with_store(move |_| match authorization(ask) {
+        Err(e) if e == LOCKED => Ok(Some(Access::Locked { locked: true })),
+        Err(e) => Err(e),
+        Ok(None) => Ok(None),
+        Ok(Some((key, via))) => Ok(Some(Access::Open(Connection { teams: teams(&endpoint(), &key)?, via }))),
+    })
+    .await
 }
 
 /// Logs in through the browser and keeps the login in place of an API key, then comes back to the front.
@@ -372,7 +448,7 @@ pub async fn linear_login(app: AppHandle) -> Result<Connection> {
         let login = login(&oauth("authorize"), &oauth("token"), open_browser)?;
         let teams = teams(&endpoint(), &format!("Bearer {}", login.access))?;
         end_login();
-        keep(&Credential::Login(login))?;
+        keep(Credential::Login(login))?;
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.set_focus();
         }
@@ -395,28 +471,37 @@ pub async fn linear_connect(key: String) -> Result<Connection> {
         let key = key.trim();
         let teams = teams(&endpoint(), key)?;
         end_login();
-        keep(&Credential::Key(key.into()))?;
+        keep(Credential::Key(key.into()))?;
         Ok(Connection { teams, via: "key" })
     })
     .await
 }
 
 /// A login is also ended in Linear, as far as it can be reached. An API key stays until it's deleted there.
+/// Gives back `false`, and leaves it connected, if macOS has to ask first or got a no.
 #[tauri::command]
-pub async fn linear_disconnect() -> Result<()> {
-    with_store(|_| {
+pub async fn linear_disconnect(ask: bool) -> Result<bool> {
+    with_store(move |_| {
+        match read(ask) {
+            Err(e) if e == LOCKED => return Ok(false),
+            read => read?,
+        };
         end_login();
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         match key_entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(keychain(e)),
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(e) if needs_asking(&e) => return Ok(false),
+            Err(e) => return Err(keychain(e)),
         }
+        *kept = None;
+        Ok(true)
     })
     .await
 }
 
 #[tauri::command]
 pub async fn create_ticket(id: i64, team_id: String) -> Result<ActionItem> {
-    with_store(move |s| create(&s, &endpoint(), &authorization()?.ok_or("Linear isn't connected")?.0, id, &team_id)).await
+    with_store(move |s| create(&s, &endpoint(), &authorization(false)?.ok_or("Linear isn't connected")?.0, id, &team_id)).await
 }
 
 /// Opens an action item's ticket in the browser, or in Linear's app if that takes its links.

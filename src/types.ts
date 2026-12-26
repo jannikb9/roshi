@@ -105,6 +105,11 @@ export interface LinearConnection {
   via: "login" | "key";
 }
 
+/** It's connected, but macOS has to ask before Roshi may use the keychain. */
+export interface LinearLocked {
+  locked: true;
+}
+
 export interface Evidence {
   kind: "session" | "chart" | "step" | "quote";
   label: string;

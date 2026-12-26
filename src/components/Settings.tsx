@@ -4,6 +4,7 @@ import { cn, plural } from "../lib/utils";
 import { useStore } from "../store";
 import type { SettingsSection } from "../types";
 import { SaveError, Sheet } from "./Dialogs";
+import { KeychainNotice } from "./KeychainNotice";
 import { expiryText } from "./RunHistory";
 import { Button, IconButton } from "./ui";
 
@@ -102,6 +103,7 @@ function Integrations() {
 
   let body;
   if (!linear) body = <p className="text-[12px] text-fg-subtle">Asking Linear…</p>;
+  else if ("locked" in linear) body = <KeychainNotice disconnect />;
   else if ("error" in linear)
     body = (
       <>
@@ -109,10 +111,10 @@ function Integrations() {
           {linear.error}
         </p>
         <div className="mt-2 flex gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => void attempt(load)}>
+          <Button variant="outline" disabled={busy} onClick={() => void attempt(() => load())}>
             Try again
           </Button>
-          <Button disabled={busy} onClick={() => void attempt(disconnect)}>
+          <Button disabled={busy} onClick={() => void attempt(() => disconnect())}>
             Disconnect
           </Button>
         </div>
@@ -125,7 +127,7 @@ function Integrations() {
           <span className="size-1.5 rounded-full bg-add" />
           Connected {"via" in linear && linear.via === "login" ? "with your Linear login" : "with an API key"}, to {plural(linear.teams.length, "team")}
         </span>
-        <Button className="ml-auto" disabled={busy} onClick={() => void attempt(disconnect)}>
+        <Button className="ml-auto" disabled={busy} onClick={() => void attempt(() => disconnect())}>
           Disconnect
         </Button>
       </div>

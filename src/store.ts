@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, isTauri } from "./lib/api";
 import * as mock from "./mock";
-import type { ActionItem, Area, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, LinearConnection } from "./types";
+import type { ActionItem, Area, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, LinearConnection, LinearLocked } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -33,7 +33,7 @@ interface State {
   runs: Run[];
   actionItems: ActionItem[];
   /** Linear's teams, or with `null` that it isn't connected. Nothing while that isn't known. */
-  linear: LinearConnection | { teams: null } | { error: string } | null;
+  linear: LinearConnection | LinearLocked | { teams: null } | { error: string } | null;
   /** While a login waits for the browser to come back from Linear. */
   linearWaiting: boolean;
   log: LogEntry[];
@@ -120,12 +120,13 @@ interface State {
   updateActionItem: (id: string, change: Partial<Pick<ActionItem, "title" | "description" | "priority">>) => Promise<void>;
   setActionItemDone: (id: string, done: boolean) => Promise<void>;
   deleteActionItem: (id: string) => Promise<void>;
-  loadLinear: () => Promise<void>;
+  /** Only with `ask` may macOS ask for the keychain's password: Roshi says first that it will. */
+  loadLinear: (ask?: boolean) => Promise<void>;
   /** These fail with what to say about it. */
   connectLinear: (key: string) => Promise<void>;
   loginLinear: () => Promise<void>;
   cancelLinearLogin: () => void;
-  disconnectLinear: () => Promise<void>;
+  disconnectLinear: (ask?: boolean) => Promise<void>;
   createTicket: (id: string, teamId: string) => Promise<void>;
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
@@ -586,9 +587,9 @@ export const useStore = create<State>((set, get) => {
   deleteActionItem: async (id) => {
     if (await deleted(() => api.deleteActionItem(id))) set((s) => ({ actionItems: s.actionItems.filter((item) => item.id !== id) }));
   },
-  loadLinear: async () => {
+  loadLinear: async (ask = false) => {
     try {
-      set({ linear: (await api.linearTeams()) ?? { teams: null } });
+      set({ linear: (await api.linearTeams(ask)) ?? { teams: null } });
     } catch (e) {
       set({ linear: { error: String(e) } });
     }
@@ -611,9 +612,8 @@ export const useStore = create<State>((set, get) => {
     set({ linearWaiting: false });
     void api.linearLoginCancel();
   },
-  disconnectLinear: async () => {
-    await api.linearDisconnect();
-    set({ linear: { teams: null } });
+  disconnectLinear: async (ask = false) => {
+    set({ linear: (await api.linearDisconnect(ask)) ? { teams: null } : { locked: true } });
   },
   // In turn, so that the ticket says what was written last.
   createTicket: (id, teamId) =>

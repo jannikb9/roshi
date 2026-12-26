@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, Due, DueOrder, DueTask, Run, Settings, Space, Suggestion, Task, LinearConnection } from "../types";
+import type { ActionItem, Area, Due, DueOrder, DueTask, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -113,8 +113,8 @@ export const api = {
   /** What it was made from stays a suggestion. */
   deleteActionItem: async (id: string): Promise<void> => (isTauri ? invoke("delete_action_item", { id: num(id) }) : undefined),
 
-  /** The teams in Linear, or `null` while it isn't connected. */
-  linearTeams: async (): Promise<LinearConnection | null> => (isTauri ? invoke("linear_teams") : mockLinear),
+  /** The teams in Linear, or `null` while it isn't connected. macOS only asks for the keychain's password with `ask`. */
+  linearTeams: async (ask: boolean): Promise<LinearConnection | LinearLocked | null> => (isTauri ? invoke("linear_teams", { ask }) : mockLinear),
 
   /** With an API key, in place of a login. */
   linearConnect: async (key: string): Promise<LinearConnection> => (isTauri ? invoke("linear_connect", { key }) : (mockLinear = { teams: mock.teams, via: "key" })),
@@ -133,9 +133,11 @@ export const api = {
     mockLogins++;
   },
 
-  linearDisconnect: async (): Promise<void> => {
-    if (isTauri) return invoke("linear_disconnect");
+  /** `false` if macOS has to ask first, which it only does with `ask`. */
+  linearDisconnect: async (ask: boolean): Promise<boolean> => {
+    if (isTauri) return invoke("linear_disconnect", { ask });
     mockLinear = null;
+    return true;
   },
 
   createTicket: async (item: ActionItem, teamId: string): Promise<ActionItem> =>
