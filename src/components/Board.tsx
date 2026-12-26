@@ -309,7 +309,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
           <Column spaceId={space.id} areaId={null}>
             {lanes.length > 0 && (
               <div className="flex h-5 items-center">
-                <span className="flex-1 text-[11px] font-semibold tracking-wide text-fg-faint uppercase">No group</span>
+                <span className={cn(heading, "flex-1 text-fg-faint")}>No group</span>
                 <AddHere label="New task in no group" onClick={() => void createTask(space.id)} />
               </div>
             )}
@@ -485,7 +485,7 @@ function AddHere({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
-const heading = "text-[11px] leading-5 font-semibold tracking-wide uppercase";
+const heading = "text-[12px] leading-5 font-semibold";
 
 /** Where a dragged group would go, marked in the gap between two columns. */
 const slotLine = "pointer-events-none absolute inset-y-0 w-0.5 rounded-full bg-accent";
