@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
 import * as mock from "./mock";
-import type { ActionItem, Area, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked } from "./types";
+import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -37,6 +37,8 @@ interface State {
   actionItems: ActionItem[];
   /** Linear's teams, or with `null` that it isn't connected. Nothing while that isn't known. */
   linear: LinearConnection | LinearLocked | { teams: null } | { error: string } | null;
+  /** When Linear last said what's in it. */
+  linearAt: number;
   /** While a login waits for the browser to come back from Linear. */
   linearWaiting: boolean;
   log: LogEntry[];
@@ -146,10 +148,14 @@ interface State {
   addSuggestion: (suggestion: Suggestion) => Promise<void>;
   updateActionItem: (id: string, change: Partial<Pick<ActionItem, "title" | "description" | "priority">>) => Promise<void>;
   setActionItemDone: (id: string, done: boolean) => Promise<void>;
+  setActionItemLabels: (id: string, labels: Label[]) => Promise<void>;
   deleteActionItem: (id: string) => Promise<void>;
   /** Only with `ask` may macOS ask for the keychain's password: Roshi says first that it will. */
   loadLinear: (ask?: boolean) => Promise<void>;
+  /** As `loadLinear`, but what's known of Linear is good for an hour, and stays if Linear can't be reached. */
+  freshenLinear: () => Promise<void>;
   /** These fail with what to say about it. */
+  setLinearTeam: (id: string) => Promise<void>;
   connectLinear: (key: string) => Promise<void>;
   loginLinear: () => Promise<void>;
   cancelLinearLogin: () => void;
@@ -246,6 +252,9 @@ const HOUR = 3_600_000;
 /** Which reading of the due tasks is the latest: one that comes back after a later one is dropped. */
 let dueAsked = 0;
 
+/** Which reading of Linear is the latest, as with the due tasks. */
+let linearAsked = 0;
+
 /** Counts logins to Linear, so that only the last one says how it went. */
 let linearLogins = 0;
 
@@ -268,6 +277,20 @@ export const useStore = create<State>((set, get) => {
     } catch (e) {
       set({ saveError: `Nothing was deleted: ${e}` });
       return false;
+    }
+  };
+  /** What Linear is from now on, whatever was still being read. */
+  const linearIs = (linear: State["linear"]) => {
+    linearAsked++;
+    set({ linear, linearAt: Date.now() });
+  };
+  const readLinear = async (ask: boolean, keep: boolean) => {
+    const asked = ++linearAsked;
+    try {
+      const linear = (await api.linearTeams(ask)) ?? { teams: null };
+      if (asked === linearAsked) linearIs(linear);
+    } catch (e) {
+      if (asked === linearAsked && !keep) linearIs({ error: String(e) });
     }
   };
   const update = async <K extends "spaces" | "areas" | "tasks" | "actionItems", Row extends State[K][number]>(key: K, id: string, change: Partial<Row>, save: (row: Row) => Promise<unknown>) => {
@@ -307,6 +330,7 @@ export const useStore = create<State>((set, get) => {
   runs: [],
   actionItems: [],
   linear: null,
+  linearAt: 0,
   linearWaiting: false,
   log: [
     { ...entry("claude", "roshi task next", "Watch sessions that leave at the delivery step", "session 7f3a2"), at: Date.now() - 0.6 * HOUR },
@@ -677,22 +701,23 @@ export const useStore = create<State>((set, get) => {
   },
   updateActionItem: (id, change) => update("actionItems", id, change, (item) => api.saveActionItem(id, item)),
   setActionItemDone: (id, done) => update("actionItems", id, { doneAt: done ? Date.now() : null }, () => api.setActionItemDone(id, done)),
+  setActionItemLabels: (id, labels) => update("actionItems", id, { labels }, () => api.setActionItemLabels(id, labels)),
   deleteActionItem: async (id) => {
     if (await deleted(() => api.deleteActionItem(id))) set((s) => ({ actionItems: s.actionItems.filter((item) => item.id !== id) }));
   },
-  loadLinear: async (ask = false) => {
-    try {
-      set({ linear: (await api.linearTeams(ask)) ?? { teams: null } });
-    } catch (e) {
-      set({ linear: { error: String(e) } });
-    }
+  loadLinear: (ask = false) => readLinear(ask, false),
+  freshenLinear: async () => {
+    const { linear, linearAt } = get();
+    const known = linear !== null && "labels" in linear;
+    if (!known || Date.now() - linearAt > HOUR) await readLinear(false, known);
   },
-  connectLinear: async (key) => set({ linear: await api.linearConnect(key) }),
+  setLinearTeam: async (id) => linearIs(await api.setLinearTeam(id)),
+  connectLinear: async (key) => linearIs(await api.linearConnect(key)),
   loginLinear: async () => {
     const login = ++linearLogins;
     set({ linearWaiting: true });
     try {
-      set({ linear: await api.linearLogin() });
+      linearIs(await api.linearLogin());
     } catch (e) {
       // A cancelled one says nothing.
       if (login === linearLogins) throw e;
@@ -706,7 +731,7 @@ export const useStore = create<State>((set, get) => {
     void api.linearLoginCancel();
   },
   disconnectLinear: async (ask = false) => {
-    set({ linear: (await api.linearDisconnect(ask)) ? { teams: null } : { locked: true } });
+    linearIs((await api.linearDisconnect(ask)) ? { teams: null } : { locked: true });
   },
   // In turn, so that the ticket says what was written last.
   createTicket: (id, teamId) =>

@@ -4,7 +4,7 @@
  */
 import { runState } from "./lib/utils";
 import type { Board } from "./lib/api";
-import type { ActionItem, Area, Counts, Due, DueOrder, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team } from "./types";
+import type { ActionItem, Area, Counts, Due, DueOrder, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team, TeamLabel } from "./types";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -217,14 +217,25 @@ export const runs: Run[] = [
 ];
 
 export const actionItems: ActionItem[] = [
-  { ...runs.find((r) => r.id === "r2")!.suggestions[0], id: "a1", suggestionId: "s1", createdAt: start - 25 * HOUR, doneAt: null, ticket: { name: "SHOP-87", url: "https://linear.app" } },
-  { id: "a2", suggestionId: null, title: "Ask support how often carts come up", description: "", priority: 4, createdAt: start - 20 * HOUR, doneAt: null, ticket: null },
-  { id: "a3", suggestionId: null, title: "Widen the date range of the recordings", description: "", priority: 3, createdAt: start - 49 * HOUR, doneAt: start - 28 * HOUR, ticket: null },
+  { ...runs.find((r) => r.id === "r2")!.suggestions[0], id: "a1", suggestionId: "s1", createdAt: start - 25 * HOUR, doneAt: null, ticket: { name: "SHOP-87", url: "https://linear.app" }, labels: [{ id: "bug", name: "Bug", color: "#EB5757" }] },
+  { id: "a2", suggestionId: null, title: "Ask support how often carts come up", description: "", priority: 4, createdAt: start - 20 * HOUR, doneAt: null, ticket: null, labels: [] },
+  { id: "a3", suggestionId: null, title: "Widen the date range of the recordings", description: "", priority: 3, createdAt: start - 49 * HOUR, doneAt: start - 28 * HOUR, ticket: null, labels: [] },
 ];
 
 export const teams: Team[] = [
   { id: "shop", name: "Shop" },
   { id: "platform", name: "Platform" },
+];
+
+const areaLabels = { id: "area", name: "Area", single: true };
+/** The workspace's labels, and those that only one team has. */
+export const labels: (TeamLabel & { teamId?: string })[] = [
+  { id: "bug", name: "Bug", color: "#EB5757", group: null },
+  { id: "improvement", name: "Improvement", color: "#4EA7FC", group: null },
+  { id: "incident", name: "Incident", color: "#F2994A", group: null, teamId: "platform" },
+  { id: "research", name: "Research", color: "#BB87FC", group: null, teamId: "shop" },
+  { id: "cart", name: "Cart", color: "#26B5CE", group: areaLabels, teamId: "shop" },
+  { id: "payment", name: "Payment", color: "#4CB782", group: areaLabels, teamId: "shop" },
 ];
 
 const page = (title: string, body: string) =>

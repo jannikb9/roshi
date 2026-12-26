@@ -1,6 +1,6 @@
 import { Plug, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { cn, plural } from "../lib/utils";
+import { cn } from "../lib/utils";
 import { useStore } from "../store";
 import type { SettingsSection } from "../types";
 import { ConnectAgentButton } from "./ConnectAgent";
@@ -111,6 +111,7 @@ function Integrations() {
   const login = useStore((s) => s.loginLinear);
   const cancel = useStore((s) => s.cancelLinearLogin);
   const disconnect = useStore((s) => s.disconnectLinear);
+  const setTeam = useStore((s) => s.setLinearTeam);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,15 +154,45 @@ function Integrations() {
     );
   else if (linear.teams)
     body = (
-      <div className="flex items-center gap-3">
-        <span className="flex items-center gap-1.5 text-[12px] text-fg-muted">
-          <span className="size-1.5 rounded-full bg-add" />
-          Connected {"via" in linear && linear.via === "login" ? "with your Linear login" : "with an API key"}, to {plural(linear.teams.length, "team")}
-        </span>
-        <Button className="ml-auto" disabled={busy} onClick={() => void attempt(() => disconnect())}>
-          Disconnect
-        </Button>
-      </div>
+      <>
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1.5 text-[12px] text-fg-muted">
+            <span className="size-1.5 rounded-full bg-add" />
+            Connected to {linear.workspace} {linear.via === "login" ? "with your Linear login" : "with an API key"}
+          </span>
+          <Button className="ml-auto" disabled={busy} onClick={() => void attempt(() => disconnect())}>
+            Disconnect
+          </Button>
+        </div>
+        {linear.teams.length ? (
+          <label className="mt-4 flex items-center gap-2 text-[13px] text-fg-muted">
+            Tickets go to
+            <select
+              value={linear.team ?? ""}
+              disabled={busy}
+              onChange={(e) => {
+                const id = e.target.value;
+                void attempt(() => setTeam(id));
+              }}
+              className="h-7 max-w-64 min-w-0 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted"
+            >
+              {!linear.team && (
+                <option value="" disabled>
+                  Pick a team
+                </option>
+              )}
+              {linear.teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p className="mt-4 text-[12px] text-fg-subtle">Roshi can't see any team in {linear.workspace}, so it can't create tickets there.</p>
+        )}
+        <p className={note}>Action items can have this team's labels and those of the whole workspace, and their tickets get the same. To use another workspace, disconnect and connect again.</p>
+      </>
     );
   else
     body = (

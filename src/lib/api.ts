@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, Due, DueOrder, DueTask, Replacement, Revision, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked } from "../types";
+import type { ActionItem, Area, Label, Due, DueOrder, DueTask, Replacement, Revision, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -49,6 +49,13 @@ const toDue = (row: { order: DueOrder; slots: number; open: number; tasks: (Omit
 const num = (id: string | null) => (id === null ? null : Number(id));
 let created = 0;
 let mockLinear: LinearConnection | null = null;
+const mockConnection = (via: LinearConnection["via"], team: string | null = null): LinearConnection => ({
+  workspace: "Sample shop",
+  teams: mock.teams,
+  team,
+  labels: team ? mock.labels.filter((l) => !l.teamId || l.teamId === team) : [],
+  via,
+});
 /** Counts logins in the sample, which take a moment as if someone were letting Roshi in. */
 let mockLogins = 0;
 const mockId = (id: string | null) => id ?? `new${++created}`;
@@ -100,24 +107,31 @@ export const api = {
   saveActionItem: async (id: string | null, { title, description, priority }: Omit<Suggestion, "id">): Promise<ActionItem> =>
     isTauri
       ? toActionItem(await invoke("save_action_item", { id: num(id), title, description, priority }))
-      : { id: mockId(id), suggestionId: null, title, description, priority, createdAt: Date.now(), doneAt: null, ticket: null },
+      : { id: mockId(id), suggestionId: null, title, description, priority, createdAt: Date.now(), doneAt: null, ticket: null, labels: [] },
 
   /** Makes an action item of a suggestion, which can be done once. */
   addSuggestion: async (suggestion: Suggestion): Promise<ActionItem> =>
     isTauri
       ? toActionItem(await invoke("add_suggestion", { id: num(suggestion.id) }))
-      : { ...suggestion, id: mockId(null), suggestionId: suggestion.id, createdAt: Date.now(), doneAt: null, ticket: null },
+      : { ...suggestion, id: mockId(null), suggestionId: suggestion.id, createdAt: Date.now(), doneAt: null, ticket: null, labels: [] },
+
+  setActionItemLabels: async (id: string, labels: Label[]): Promise<void> => {
+    if (isTauri) await invoke("set_action_item_labels", { id: num(id), labels });
+  },
 
   setActionItemDone: async (id: string, done: boolean): Promise<void> => (isTauri ? invoke("set_action_item_done", { id: num(id), done }) : undefined),
 
   /** What it was made from stays a suggestion. */
   deleteActionItem: async (id: string): Promise<void> => (isTauri ? invoke("delete_action_item", { id: num(id) }) : undefined),
 
-  /** The teams in Linear, or `null` while it isn't connected. macOS only asks for the keychain's password with `ask`. */
+  /** The teams in Linear and the labels of the one that's picked, or `null` while it isn't connected. macOS only asks for the keychain's password with `ask`. */
   linearTeams: async (ask: boolean): Promise<LinearConnection | LinearLocked | null> => (isTauri ? invoke("linear_teams", { ask }) : mockLinear),
 
+  /** Where tickets go from now on. */
+  setLinearTeam: async (id: string): Promise<LinearConnection> => (isTauri ? invoke("set_linear_team", { id }) : (mockLinear = mockConnection(mockLinear!.via, id))),
+
   /** With an API key, in place of a login. */
-  linearConnect: async (key: string): Promise<LinearConnection> => (isTauri ? invoke("linear_connect", { key }) : (mockLinear = { teams: mock.teams, via: "key" })),
+  linearConnect: async (key: string): Promise<LinearConnection> => (isTauri ? invoke("linear_connect", { key }) : (mockLinear = mockConnection("key"))),
 
   /** Through the browser, in place of an API key. It waits until Linear sends the browser back. */
   linearLogin: async (): Promise<LinearConnection> => {
@@ -125,7 +139,7 @@ export const api = {
     const login = ++mockLogins;
     await new Promise((done) => setTimeout(done, 2500));
     if (login !== mockLogins) throw "Connecting Linear was cancelled";
-    return (mockLinear = { teams: mock.teams, via: "login" });
+    return (mockLinear = mockConnection("login"));
   },
 
   linearLoginCancel: async (): Promise<void> => {

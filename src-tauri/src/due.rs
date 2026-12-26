@@ -142,12 +142,12 @@ fn arrange(mut all: Vec<Candidate>, order: Order, now: i64, started: i64) -> Vec
 
 impl Store {
     /// A setting, unless it was never set. One this version can't read is from a newer one, and doesn't count either.
-    fn setting<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+    pub(crate) fn setting<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         let saved: Option<String> = sql(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional())?;
         Ok(saved.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
-    fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
+    pub(crate) fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
         let value = serde_json::to_string(value).map_err(|e| e.to_string())?;
         sql(self.conn.execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",

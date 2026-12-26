@@ -1,7 +1,7 @@
 //! Turns action items into tickets in Linear. Roshi gets in with a login in the browser, or with a
 //! personal API key, and keeps either in the system's keychain.
 
-use crate::board::{db_path, now_ms, with_store, ActionItem, Result, Store, Ticket};
+use crate::board::{db_path, now_ms, with_store, ActionItem, Label, Result, Store, Ticket};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
@@ -22,7 +22,7 @@ const WEB: &str = "https://linear.app/";
 const CLIENT_ID: &str = "687e484fa660f98cba2d17d34f289e03";
 /// Where Linear sends the browser back to, as the application in Linear lists it.
 const PORT: u16 = 47615;
-/// Enough to list teams and create tickets in them.
+/// Enough to list teams and labels, and create tickets with them.
 const SCOPES: &str = "read,issues:create";
 const LOGIN_GONE: &str = "Linear no longer accepts Roshi's login. Connect Linear again.";
 /// The credential is there, but macOS wants a password before Roshi may use it.
@@ -34,6 +34,25 @@ pub struct Team {
     pub id: String,
     pub name: String,
 }
+
+/// A label that tickets of a team can have: one of its own, or one of the whole workspace.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct TeamLabel {
+    #[serde(flatten)]
+    label: Label,
+    group: Option<LabelGroup>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct LabelGroup {
+    id: String,
+    name: String,
+    /// Whether a ticket can have only one of its labels.
+    single: bool,
+}
+
+/// The setting with the id of the team that tickets go to.
+const TEAM: &str = "linear_team";
 
 /// While developing, `ROSHI_LINEAR_URL` stands in for Linear, to try this without making tickets.
 fn stand_in() -> Option<String> {
@@ -66,10 +85,15 @@ fn keychain(e: keyring::Error) -> String {
     format!("The keychain: {e}")
 }
 
-/// Linear's teams, and how Roshi gets in: `"login"` or `"key"`.
+/// What's in Linear for Roshi, and how it gets in: `"login"` or `"key"`.
 #[derive(Debug, Serialize)]
 pub struct Connection {
+    workspace: String,
     teams: Vec<Team>,
+    /// The id of the one that tickets go to, unless that's still to be picked.
+    team: Option<String>,
+    /// What its tickets can have.
+    labels: Vec<TeamLabel>,
     via: &'static str,
 }
 
@@ -231,18 +255,97 @@ fn call<T: DeserializeOwned>(endpoint: &str, key: &str, query: &str, variables: 
     serde_json::from_value(body["data"].take()).map_err(|_| format!("Linear answered with {status} and something Roshi doesn't understand"))
 }
 
-fn teams(endpoint: &str, key: &str) -> Result<Vec<Team>> {
+/// The workspace's name, and its teams.
+fn teams(endpoint: &str, key: &str) -> Result<(String, Vec<Team>)> {
     #[derive(Deserialize)]
     struct Data {
+        organization: Workspace,
         teams: Nodes,
+    }
+    #[derive(Deserialize)]
+    struct Workspace {
+        name: String,
     }
     #[derive(Deserialize)]
     struct Nodes {
         nodes: Vec<Team>,
     }
-    let mut teams = call::<Data>(endpoint, key, "{ teams(first: 250) { nodes { id name } } }", json!({}))?.teams.nodes;
+    let data: Data = call(endpoint, key, "{ organization { name } teams(first: 250) { nodes { id name } } }", json!({}))?;
+    let mut teams = data.teams.nodes;
     teams.sort_by_key(|team| team.name.to_lowercase());
-    Ok(teams)
+    Ok((data.organization.name, teams))
+}
+
+const LABELS: &str = "query($team: ID!, $after: String) {
+    issueLabels(first: 250, after: $after, filter: { isGroup: { eq: false }, or: [{ team: { null: true } }, { team: { id: { eq: $team } } }] }) {
+        nodes { id name color retiredBy { id } parent { id name groupType } }
+        pageInfo { hasNextPage endCursor }
+    }
+}";
+
+/// The labels that a team's tickets can have. Those in a group come after the others, group by group.
+fn labels(endpoint: &str, key: &str, team_id: &str) -> Result<Vec<TeamLabel>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        issue_labels: Page,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Page {
+        nodes: Vec<Node>,
+        page_info: PageInfo,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PageInfo {
+        has_next_page: bool,
+        end_cursor: Option<String>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Node {
+        #[serde(flatten)]
+        label: Label,
+        /// Set on one that stays on its tickets, but that no other gets.
+        retired_by: Option<Value>,
+        parent: Option<Parent>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Parent {
+        id: String,
+        name: String,
+        group_type: Option<String>,
+    }
+    let mut labels = vec![];
+    let mut after = None;
+    loop {
+        let page = call::<Data>(endpoint, key, LABELS, json!({ "team": team_id, "after": after }))?.issue_labels;
+        labels.extend(page.nodes.into_iter().filter(|node| node.retired_by.is_none()).map(|node| TeamLabel {
+            label: node.label,
+            group: node.parent.map(|p| LabelGroup { id: p.id, name: p.name, single: p.group_type.as_deref() != Some("multiSelect") }),
+        }));
+        after = page.page_info.end_cursor;
+        if !page.page_info.has_next_page || after.is_none() {
+            break;
+        }
+    }
+    labels.sort_by_key(|l| (l.group.as_ref().map(|g| (g.name.to_lowercase(), g.id.clone())), l.label.name.to_lowercase()));
+    Ok(labels)
+}
+
+/// Everything Roshi needs to know from Linear. The only team there is needn't be picked.
+fn look(store: &Store, endpoint: &str, key: &str, via: &'static str) -> Result<Connection> {
+    let (workspace, teams) = teams(endpoint, key)?;
+    let picked: Option<String> = store.setting(TEAM)?;
+    let team = match &teams[..] {
+        [only] => Some(only.id.clone()),
+        // One that's gone, or that's another workspace's, doesn't count.
+        teams => picked.filter(|id| teams.iter().any(|t| t.id == *id)),
+    };
+    let labels = team.as_ref().map_or(Ok(vec![]), |id| labels(endpoint, key, id))?;
+    Ok(Connection { workspace, teams, team, labels, via })
 }
 
 fn create_issue(endpoint: &str, key: &str, team_id: &str, item: &ActionItem) -> Result<Ticket> {
@@ -264,7 +367,13 @@ fn create_issue(endpoint: &str, key: &str, team_id: &str, item: &ActionItem) -> 
         endpoint,
         key,
         "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { identifier url } } }",
-        json!({ "input": { "teamId": team_id, "title": item.title, "description": item.description, "priority": item.priority } }),
+        json!({ "input": {
+            "teamId": team_id,
+            "title": item.title,
+            "description": item.description,
+            "priority": item.priority,
+            "labelIds": item.labels.iter().map(|l| &l.id).collect::<Vec<_>>(),
+        } }),
     )?;
     let issue = created.issue_create.issue.ok_or("Linear didn't create the ticket")?;
     Ok(Ticket { name: issue.identifier, url: issue.url })
@@ -421,6 +530,15 @@ fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> R
     if let Some(ticket) = item.ticket {
         return Err(format!("It's already {} in Linear", ticket.name));
     }
+    // What Roshi knows of the labels may be from a while ago.
+    if !item.labels.is_empty() {
+        let known = labels(endpoint, key, team_id)?;
+        let gone: Vec<_> = item.labels.iter().filter(|l| !known.iter().any(|k| k.label.id == l.id)).map(|l| format!("“{}”", l.name)).collect();
+        if !gone.is_empty() {
+            let (are, them) = if gone.len() == 1 { ("isn't a label", "it") } else { ("aren't labels", "them") };
+            return Err(format!("{} {are} that this team's tickets can have anymore. Take {them} off to create the ticket.", gone.join(" and ")));
+        }
+    }
     let ticket = create_issue(endpoint, key, team_id, &item)?;
     store.set_ticket(id, &ticket).map_err(|e| format!("{} was created in Linear, but Roshi couldn't keep that: {e}", ticket.name))
 }
@@ -428,15 +546,26 @@ fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> R
 // ---------------------------------------------------------------------------------------------
 // Tauri commands
 
-/// The teams a ticket can go to, or nothing while Linear isn't connected. macOS may only ask for the
+/// The teams a ticket can go to and the labels it can have, or nothing while Linear isn't connected. macOS may only ask for the
 /// keychain's password with `ask`.
 #[tauri::command]
 pub async fn linear_teams(ask: bool) -> Result<Option<Access>> {
-    with_store(move |_| match authorization(ask) {
+    with_store(move |s| match authorization(ask) {
         Err(e) if e == LOCKED => Ok(Some(Access::Locked { locked: true })),
         Err(e) => Err(e),
         Ok(None) => Ok(None),
-        Ok(Some((key, via))) => Ok(Some(Access::Open(Connection { teams: teams(&endpoint(), &key)?, via }))),
+        Ok(Some((key, via))) => Ok(Some(Access::Open(look(&s, &endpoint(), &key, via)?))),
+    })
+    .await
+}
+
+/// Picks the team that tickets go to from now on, and gives back what they can have there.
+#[tauri::command]
+pub async fn set_linear_team(id: String) -> Result<Connection> {
+    with_store(move |s| {
+        let (key, via) = authorization(false)?.ok_or("Linear isn't connected")?;
+        s.set_setting(TEAM, &id)?;
+        look(&s, &endpoint(), &key, via)
     })
     .await
 }
@@ -446,13 +575,13 @@ pub async fn linear_teams(ask: bool) -> Result<Option<Access>> {
 pub async fn linear_login(app: AppHandle) -> Result<Connection> {
     tauri::async_runtime::spawn_blocking(move || {
         let login = login(&oauth("authorize"), &oauth("token"), open_browser)?;
-        let teams = teams(&endpoint(), &format!("Bearer {}", login.access))?;
+        let connection = look(&Store::open()?, &endpoint(), &format!("Bearer {}", login.access), "login")?;
         end_login();
         keep(Credential::Login(login))?;
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.set_focus();
         }
-        Ok(Connection { teams, via: "login" })
+        Ok(connection)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -467,12 +596,12 @@ pub fn linear_login_cancel() {
 /// Keeps an API key in place of a login, if Linear accepts it.
 #[tauri::command]
 pub async fn linear_connect(key: String) -> Result<Connection> {
-    with_store(move |_| {
+    with_store(move |s| {
         let key = key.trim();
-        let teams = teams(&endpoint(), key)?;
+        let connection = look(&s, &endpoint(), key, "key")?;
         end_login();
         keep(Credential::Key(key.into()))?;
-        Ok(Connection { teams, via: "key" })
+        Ok(connection)
     })
     .await
 }
@@ -524,32 +653,41 @@ mod tests {
 
     /// Answers one request as Linear would, and gives back its key and its body.
     fn linear(status: &'static str, answer: Value) -> (String, std::thread::JoinHandle<(String, String)>) {
+        let (url, asked) = linears(status, vec![answer]);
+        (url, std::thread::spawn(move || asked.join().unwrap().remove(0)))
+    }
+
+    /// Answers requests one after the other.
+    fn linears(status: &'static str, answers: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/graphql", listener.local_addr().unwrap());
         let asked = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let (mut key, mut length) = (String::new(), 0);
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let Some((name, value)) = line.trim().split_once(": ") else {
-                    if line.trim().is_empty() {
-                        break;
+            let answer_one = |answer: Value| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut key, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let Some((name, value)) = line.trim().split_once(": ") else {
+                        if line.trim().is_empty() {
+                            break;
+                        }
+                        continue;
+                    };
+                    match name.to_lowercase().as_str() {
+                        "authorization" => key = value.into(),
+                        "content-length" => length = value.parse().unwrap(),
+                        _ => {}
                     }
-                    continue;
-                };
-                match name.to_lowercase().as_str() {
-                    "authorization" => key = value.into(),
-                    "content-length" => length = value.parse().unwrap(),
-                    _ => {}
                 }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let answer = answer.to_string();
-            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
-            (key, String::from_utf8(body).unwrap())
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let answer = answer.to_string();
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+                (key, String::from_utf8(body).unwrap())
+            };
+            answers.into_iter().map(answer_one).collect()
         });
         (url, asked)
     }
@@ -573,7 +711,7 @@ mod tests {
         let (key, body) = asked.join().unwrap();
         assert_eq!(key, "key");
         let body: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(body["variables"]["input"], json!({ "teamId": "t1", "title": "Fix “Pay”", "description": "It *hangs*\n\nOften", "priority": 2 }));
+        assert_eq!(body["variables"]["input"], json!({ "teamId": "t1", "title": "Fix “Pay”", "description": "It *hangs*\n\nOften", "priority": 2, "labelIds": [] }));
 
         // Doesn't even ask.
         assert_eq!(create(&store, "http://127.0.0.1:1", "key", id, "t1").unwrap_err(), "It's already ENG-7 in Linear");
@@ -582,8 +720,9 @@ mod tests {
 
     #[test]
     fn lists_teams_and_says_when_a_key_is_wrong() {
-        let (url, asked) = linear("200 OK", json!({ "data": { "teams": { "nodes": [{ "id": "2", "name": "Web" }, { "id": "1", "name": "apps" }] } } }));
-        assert_eq!(teams(&url, "key").unwrap().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["apps", "Web"]);
+        let (url, asked) = linear("200 OK", json!({ "data": { "organization": { "name": "Acme" }, "teams": { "nodes": [{ "id": "2", "name": "Web" }, { "id": "1", "name": "apps" }] } } }));
+        let (workspace, found) = teams(&url, "key").unwrap();
+        assert_eq!((workspace.as_str(), found.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()), ("Acme", vec!["apps", "Web"]));
         asked.join().unwrap();
         let (url, asked) = linear("401 Unauthorized", json!({ "errors": [{ "message": "x", "extensions": { "code": "AUTHENTICATION_ERROR" } }] }));
         assert_eq!(teams(&url, "wrong").unwrap_err(), "Linear doesn't accept this API key");
@@ -592,6 +731,77 @@ mod tests {
         let (url, asked) = linear("401 Unauthorized", json!({ "errors": [{ "message": "x", "extensions": { "code": "AUTHENTICATION_ERROR" } }] }));
         assert_eq!(teams(&url, "Bearer gone").unwrap_err(), LOGIN_GONE);
         asked.join().unwrap();
+    }
+
+    fn page_of(nodes: Value, next: Option<&str>) -> Value {
+        json!({ "data": { "issueLabels": { "nodes": nodes, "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next } } } })
+    }
+
+    fn node(id: &str, name: &str, parent: Value) -> Value {
+        json!({ "id": id, "name": name, "color": "#EB5757", "retiredBy": null, "parent": parent })
+    }
+
+    #[test]
+    fn a_ticket_gets_its_labels_unless_one_is_gone() {
+        let dir = std::env::temp_dir().join(format!("roshi-labels-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open_at(&dir.join("roshi.db")).unwrap();
+        let id = store.save_action_item(None, "Fix it", "", 0).unwrap().id;
+        let label = |id: &str, name: &str| Label { id: id.into(), name: name.into(), color: "#EB5757".into() };
+        store.set_action_item_labels(id, &[label("l1", "Bug"), label("l2", "Web")]).unwrap();
+
+        // No ticket is asked for.
+        let (url, asked) = linear("200 OK", page_of(json!([node("l1", "Bug", Value::Null)]), None));
+        assert_eq!(create(&store, &url, "key", id, "t1").unwrap_err(), "“Web” isn't a label that this team's tickets can have anymore. Take it off to create the ticket.");
+        asked.join().unwrap();
+
+        // Renamed, it's still the same one.
+        let issue = json!({ "data": { "issueCreate": { "issue": { "identifier": "ENG-7", "url": "https://linear.app/x" } } } });
+        let (url, asked) = linears("200 OK", vec![page_of(json!([node("l1", "Defect", Value::Null), node("l2", "Web", Value::Null)]), None), issue]);
+        create(&store, &url, "key", id, "t1").unwrap();
+        let body: Value = serde_json::from_str(&asked.join().unwrap()[1].1).unwrap();
+        assert_eq!(body["variables"]["input"]["labelIds"], json!(["l1", "l2"]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn looks_for_the_labels_of_the_team_that_was_picked() {
+        let dir = std::env::temp_dir().join(format!("roshi-team-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open_at(&dir.join("roshi.db")).unwrap();
+        let two = json!({ "data": { "organization": { "name": "Acme" }, "teams": { "nodes": [{ "id": "t1", "name": "Web" }, { "id": "t2", "name": "Apps" }] } } });
+        let one = json!({ "data": { "organization": { "name": "Acme" }, "teams": { "nodes": [{ "id": "t1", "name": "Web" }] } } });
+
+        // With more than one, none is picked for you, nor one that isn't there.
+        for picked in [None, Some("elsewhere")] {
+            if let Some(id) = picked {
+                store.set_setting(TEAM, &id).unwrap();
+            }
+            let (url, asked) = linear("200 OK", two.clone());
+            assert_eq!(look(&store, &url, "key", "key").unwrap().team, None);
+            asked.join().unwrap();
+        }
+        let (url, asked) = linears("200 OK", vec![one, page_of(json!([]), None)]);
+        assert_eq!(look(&store, &url, "key", "key").unwrap().team.as_deref(), Some("t1"));
+        asked.join().unwrap();
+
+        store.set_setting(TEAM, &"t2").unwrap();
+        let area = json!({ "id": "g1", "name": "Area", "groupType": null });
+        let many = json!({ "id": "g2", "name": "Tags", "groupType": "multiSelect" });
+        let mut retired = node("l5", "Old", Value::Null);
+        retired["retiredBy"] = json!({ "id": "u1" });
+        let (url, asked) = linears(
+            "200 OK",
+            vec![two, page_of(json!([node("l4", "x", many), node("l3", "Cart", area.clone()), node("l2", "bug", Value::Null)]), Some("c1")), page_of(json!([retired, node("l1", "Ads", area)]), None)],
+        );
+        let found = look(&store, &url, "key", "key").unwrap();
+        assert_eq!(found.team.as_deref(), Some("t2"));
+        let listed: Vec<_> = found.labels.iter().map(|l| (l.label.id.as_str(), l.group.as_ref().map(|g| (g.name.as_str(), g.single)))).collect();
+        assert_eq!(listed, [("l2", None), ("l1", Some(("Area", true))), ("l3", Some(("Area", true))), ("l4", Some(("Tags", false)))]);
+        let asked = asked.join().unwrap();
+        let body = |i: usize| serde_json::from_str::<Value>(&asked[i].1).unwrap()["variables"].clone();
+        assert_eq!((body(1), body(2)), (json!({ "team": "t2", "after": null }), json!({ "team": "t2", "after": "c1" })));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn param(query: &str, name: &str) -> String {

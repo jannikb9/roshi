@@ -9,7 +9,7 @@
 //! Agents hand in runs by number, also after the board was replaced. A run in progress stays when
 //! its task is on the new board too, under its number, and a number is never given out twice.
 
-use crate::board::{artifact_name, now_ms, priority, required, sql, with_store, Artifact, Result, Store, Suggestion, Ticket, LAST_RUN};
+use crate::board::{artifact_name, now_ms, priority, required, sql, with_store, Artifact, Label, Result, Store, Suggestion, Ticket, LAST_RUN};
 use crate::due::Order;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -121,6 +121,9 @@ struct ActionItemRow {
     created_at: i64,
     done_at: Option<i64>,
     ticket: Option<Ticket>,
+    /// Boards saved before there were any don't have them.
+    #[serde(default)]
+    labels: Vec<Label>,
 }
 
 /// How much is on a board.
@@ -247,6 +250,7 @@ impl Contents {
                     created_at: item.created_at,
                     done_at: item.done_at,
                     ticket: item.ticket,
+                    labels: item.labels,
                 })
             })?,
             due_order: due_order.and_then(|o| serde_json::from_str(&o).ok()).unwrap_or_default(),
@@ -327,9 +331,10 @@ impl Contents {
         }
         for a in &self.action_items {
             let (name, url) = a.ticket.as_ref().map(|t| (&t.name, &t.url)).unzip();
+            let labels = serde_json::to_string(&a.labels).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
             tx.execute(
-                "INSERT INTO action_items (id, suggestion_id, title, description, priority, created_at, done_at, ticket_name, ticket_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![a.id, a.suggestion_id, a.title, a.description, a.priority, a.created_at, a.done_at, name, url],
+                "INSERT INTO action_items (id, suggestion_id, title, description, priority, created_at, done_at, ticket_name, ticket_url, labels) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![a.id, a.suggestion_id, a.title, a.description, a.priority, a.created_at, a.done_at, name, url, labels],
             )?;
         }
         Ok(())
@@ -570,6 +575,7 @@ mod tests {
         let item = store.add_suggestion(run.suggestions[0].id).unwrap().id;
         store.set_ticket(item, &Ticket { name: "ENG-1".into(), url: "https://linear.app/x".into() }).unwrap();
         store.set_action_item_done(item, true).unwrap();
+        store.set_action_item_labels(item, &[Label { id: "l1".into(), name: "Bug".into(), color: "#EB5757".into() }]).unwrap();
         store.save_action_item(None, "By hand", "", 1).unwrap();
         store.arrange_due(&[other, done]).unwrap();
         (done, other)
@@ -606,6 +612,20 @@ mod tests {
         assert!(fresh.revisions().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    #[test]
+    fn reads_boards_from_before_there_were_labels() {
+        let (dir, store) = fixture("no-labels");
+        fill(&store);
+        let mut before = contents(&store);
+        before.action_items.iter_mut().for_each(|item| item.labels.clear());
+        let mut board = serde_json::to_value(&before).unwrap();
+        for item in board["actionItems"].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("labels").unwrap();
+        }
+        assert_eq!(serde_json::from_value::<Contents>(board).unwrap(), before);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

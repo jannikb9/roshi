@@ -110,6 +110,17 @@ pub struct ActionItem {
     pub created_at: i64,
     pub done_at: Option<i64>,
     pub ticket: Option<Ticket>,
+    /// What its ticket gets in Linear.
+    pub labels: Vec<Label>,
+}
+
+/// A label in Linear, as it was when it was picked. Its id says which one it is, also once it's renamed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    pub id: String,
+    pub name: String,
+    /// In hex: "#EB5757".
+    pub color: String,
 }
 
 /// The ticket in Linear that an action item became.
@@ -175,6 +186,7 @@ pub(crate) fn action_item_from_row(row: &Row) -> rusqlite::Result<ActionItem> {
         (Some(name), Some(url)) => Some(Ticket { name, url }),
         _ => None,
     };
+    let labels: String = row.get("labels")?;
     Ok(ActionItem {
         id: row.get("id")?,
         suggestion_id: row.get("suggestion_id")?,
@@ -184,6 +196,7 @@ pub(crate) fn action_item_from_row(row: &Row) -> rusqlite::Result<ActionItem> {
         created_at: row.get("created_at")?,
         done_at: row.get("done_at")?,
         ticket,
+        labels: serde_json::from_str(&labels).unwrap_or_default(),
     })
 }
 
@@ -234,7 +247,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 7] = [
+const UPGRADES: [&str; 8] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -259,6 +272,8 @@ const UPGRADES: [&str; 7] = [
         counts TEXT NOT NULL,
         contents TEXT NOT NULL
     );",
+    // As JSON, since they're Linear's and only ever read with their action item.
+    "ALTER TABLE action_items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]';",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -614,6 +629,13 @@ impl Store {
         sql(found.optional())?.ok_or_else(|| GONE.into())
     }
 
+    /// Keeps which labels an action item's ticket gets.
+    pub fn set_action_item_labels(&self, id: i64, labels: &[Label]) -> Result<ActionItem> {
+        let labels = serde_json::to_string(labels).map_err(|e| e.to_string())?;
+        let saved = self.conn.query_row("UPDATE action_items SET labels = ?2 WHERE id = ?1 RETURNING *", params![id, labels], action_item_from_row);
+        sql(saved.optional())?.ok_or_else(|| GONE.into())
+    }
+
     /// Keeps which ticket an action item became.
     pub fn set_ticket(&self, id: i64, ticket: &Ticket) -> Result<ActionItem> {
         let saved = self.conn.query_row(
@@ -748,6 +770,11 @@ pub async fn set_action_item_done(id: i64, done: bool) -> Result<ActionItem> {
 }
 
 #[tauri::command]
+pub async fn set_action_item_labels(id: i64, labels: Vec<Label>) -> Result<ActionItem> {
+    with_store(move |s| s.set_action_item_labels(id, &labels)).await
+}
+
+#[tauri::command]
 pub async fn delete_action_item(id: i64) -> Result<()> {
     with_store(move |s| s.delete_action_item(id)).await
 }
@@ -869,7 +896,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
@@ -956,6 +983,12 @@ mod tests {
         let ticket = Ticket { name: "ENG-1".into(), url: "https://linear.app/x/issue/ENG-1".into() };
         let item = store.set_ticket(item.id, &ticket).unwrap();
         assert_eq!((item.title.as_str(), item.priority, item.ticket.as_ref()), ("Fix it now", 2, Some(&ticket)));
+        let labels = [Label { id: "l1".into(), name: "Bug “x”".into(), color: "#EB5757".into() }];
+        assert_eq!(store.set_action_item_labels(item.id, &labels).unwrap().labels, labels);
+        assert!(store.set_action_item_labels(999, &labels).is_err());
+        // Writing in it leaves them.
+        let item = store.save_action_item(Some(item.id), "Fix it now", "", 2).unwrap();
+        assert_eq!(item.labels, labels);
         let board = store.board().unwrap();
         assert_eq!((board.runs, board.action_items), (vec![run.clone()], vec![item.clone()]));
 

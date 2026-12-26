@@ -93,6 +93,21 @@ export interface ActionItem extends Suggestion {
   doneAt: number | null;
   /** What it became in Linear: "ENG-123". */
   ticket: { name: string; url: string } | null;
+  /** What its ticket gets in Linear. */
+  labels: Label[];
+}
+
+/** A label in Linear, as it was when it was picked. Its id says which one it is, also once it's renamed. */
+export interface Label {
+  id: string;
+  name: string;
+  /** In hex: "#EB5757". */
+  color: string;
+}
+
+/** A label that tickets of a team can have. Of a `single` group's, a ticket can have only one. */
+export interface TeamLabel extends Label {
+  group: { id: string; name: string; single: boolean } | null;
 }
 
 /** A team in Linear, which is where a ticket goes. */
@@ -101,9 +116,14 @@ export interface Team {
   name: string;
 }
 
-/** Linear's teams, and whether Roshi gets in with a login in the browser or an API key. Only ever one. */
+/** What's in Linear for Roshi, and whether it gets in with a login in the browser or an API key. Only ever one. */
 export interface LinearConnection {
+  workspace: string;
   teams: Team[];
+  /** The id of the team that tickets go to, or `null` until one is picked. */
+  team: string | null;
+  /** What that team's tickets can have: its own labels and the workspace's. Those in a group come last, group by group. */
+  labels: TeamLabel[];
   via: "login" | "key";
 }
 

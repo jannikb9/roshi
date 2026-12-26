@@ -1,12 +1,13 @@
 import { Circle, CircleCheck, ExternalLink, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { cn, plural, runState, timeAgo } from "../lib/utils";
+import { cn, runState, timeAgo } from "../lib/utils";
 import { focusedSpace, sourceOf, useStore } from "../store";
 import type { ActionItem, Run, Suggestion, Task } from "../types";
 import { SaveError } from "./Dialogs";
 import { Editable } from "./Editable";
 import { KeychainNotice } from "./KeychainNotice";
+import { Labels } from "./Labels";
 import { DeleteItem } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { priorities, PriorityIcon } from "./Priority";
@@ -20,8 +21,8 @@ const rank = (item: ActionItem) => item.priority || 5;
 /** What there is to do: what agents suggest in runs you haven't reviewed, then what isn't done, the most urgent first. */
 export function ActionItems() {
   const s = useStore();
-  const { loadLinear, handWritten, actionAt } = s;
-  useEffect(() => void loadLinear(), [loadLinear]);
+  const { freshenLinear, handWritten, actionAt } = s;
+  useEffect(() => void freshenLinear(), [freshenLinear]);
   const inFocus = focusedSpace(s);
   const items = s.actionItems
     .map((item) => ({ item, source: sourceOf(s, item) }))
@@ -177,6 +178,7 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
             </button>
           ))}
         </div>
+        <Labels item={item} />
         <div className="mt-4">
           {writing === "description" ? (
             <Editable label="Description" value={item.description} multiline placeholder="Add a description" focus onSave={(text) => void update(item.id, { description: text })} onDone={done} className={cn(description, "min-h-20 w-full")} />
@@ -227,16 +229,12 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
   );
 }
 
-/** The team that the last ticket went to, which the next one likely goes to as well. */
-const TEAM = "linear-team";
-
 /** An action item's ticket in Linear, or what it takes to create it. */
 function Linear({ item }: { item: ActionItem }) {
   const linear = useStore((s) => s.linear);
   const set = useStore((s) => s.set);
   const createTicket = useStore((s) => s.createTicket);
   const loadLinear = useStore((s) => s.loadLinear);
-  const [chosen, setChosen] = useState(() => localStorage.getItem(TEAM));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -262,62 +260,44 @@ function Linear({ item }: { item: ActionItem }) {
       </>
     );
   }
-  if (!linear) return <p className="text-[12px] leading-7 text-fg-subtle">Asking Linear for your teams…</p>;
+  if (!linear) return <p className="text-[12px] leading-7 text-fg-subtle">Asking Linear…</p>;
   if ("locked" in linear) return <KeychainNotice />;
-  if ("error" in linear || !linear.teams) {
-    const toSettings = () => set({ settingsOf: "integrations" });
+  const connected = "labels" in linear;
+  const team = connected ? linear.teams.find((t) => t.id === linear.team) : undefined;
+  if (!team) {
+    const failed = "error" in linear;
     return (
       <div className="flex items-center gap-3">
-        <span className={cn("min-w-0 flex-1 text-[12px] break-words", "error" in linear ? "text-del" : "text-fg-subtle")}>
-          {"error" in linear ? linear.error : "Connect Linear to turn action items into tickets."}
+        <span className={cn("min-w-0 flex-1 text-[12px] break-words", failed ? "text-del" : "text-fg-subtle")}>
+          {failed ? linear.error : connected ? "Pick the Linear team that your tickets go to." : "Connect Linear to turn action items into tickets."}
         </span>
-        <Button variant="outline" className="shrink-0" onClick={toSettings}>
+        <Button variant="outline" className="shrink-0" onClick={() => set({ settingsOf: "integrations" })}>
           Open Settings
         </Button>
       </div>
     );
   }
-  const { teams } = linear;
-  const team = teams.find((t) => t.id === chosen) ?? teams[0];
   return (
     <>
-      <div className="flex items-center gap-2">
-        {team ? (
-          <>
-            <select
-              aria-label="Team"
-              value={team.id}
-              onChange={(e) => setChosen(e.target.value)}
-              className="h-7 max-w-48 min-w-0 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted"
-            >
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() =>
-                void attempt(async () => {
-                  try {
-                    await createTicket(item.id, team.id);
-                  } catch (e) {
-                    // If macOS has to ask again, this says so.
-                    void loadLinear();
-                    throw e;
-                  }
-                  localStorage.setItem(TEAM, team.id);
-                })
+      <div className="flex items-center gap-2.5">
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            void attempt(async () => {
+              try {
+                await createTicket(item.id, team.id);
+              } catch (e) {
+                // If macOS has to ask again or a label is gone, this shows it.
+                void loadLinear();
+                throw e;
               }
-            >
-              {busy ? "Creating…" : "Create Linear ticket"}
-            </Button>
-          </>
-        ) : (
-          <span className="text-[12px] text-fg-subtle">This API key reaches {plural(0, "team")} in Linear.</span>
-        )}
+            })
+          }
+        >
+          {busy ? "Creating…" : "Create Linear ticket"}
+        </Button>
+        <span className="min-w-0 truncate text-[12px] text-fg-subtle">in {team.name}</span>
       </div>
       {says(error)}
     </>
