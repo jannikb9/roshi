@@ -67,6 +67,8 @@ export interface Run {
   completedAt: number | null;
   /** When you looked at what came out. Until then the run is open, and its task isn't due. */
   reviewedAt: number | null;
+  /** Whether you marked what came out as useful, which says how well its task does. */
+  useful: boolean;
   /** The names of the files that came out with it: HTML so far, for results that are a small website. */
   artifacts: string[];
   suggestions: Suggestion[];
@@ -170,13 +172,16 @@ export type View = "board" | "due" | "actions";
 /** How the due tasks are ordered. The next agent that asks gets the one on top. */
 export type DueOrder = "smart" | "manual" | "most-action-items" | "least-run" | "most-run";
 
-/** A task with an agent prompt and no run in progress, with what its place in the order is made of. */
+/** A task with an agent prompt and no run in progress, with what its place in the order is made of and how well it did so far. */
 export interface DueTask {
   taskId: string;
   runs: number;
   lastRunAt: number | null;
   /** The action items that came of its runs' suggestions. */
   actionItems: number;
+  /** The runs that were handed in, and how many of them you marked as useful. */
+  reports: number;
+  useful: number;
   /** On top in Smart order to try what hasn't run in a while, not for what it brought. */
   explores: boolean;
 }

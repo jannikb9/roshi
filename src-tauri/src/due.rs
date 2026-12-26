@@ -25,7 +25,7 @@ pub enum Order {
     MostRun,
 }
 
-/// A due task, with what its order is made of.
+/// A due task, with what its order is made of and how well it did so far.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DueTask {
@@ -34,6 +34,9 @@ pub struct DueTask {
     pub last_run_at: Option<i64>,
     /// The action items that came of its runs' suggestions.
     pub action_items: i64,
+    /// The runs that were handed in, and how many of them you marked as useful.
+    pub reports: i64,
+    pub useful: i64,
     /// On top in Smart order to try what hasn't run in a while, not for what it brought.
     pub explores: bool,
 }
@@ -192,7 +195,9 @@ impl Store {
         let mut stmt = sql(self.conn.prepare(
             "SELECT t.id, t.created_at, t.due_position,
                 (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.id),
-                (SELECT MAX(r.started_at) FROM runs r WHERE r.task_id = t.id)
+                (SELECT MAX(r.started_at) FROM runs r WHERE r.task_id = t.id),
+                (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.id AND r.completed_at IS NOT NULL),
+                (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.id AND r.useful)
             FROM tasks t
             WHERE t.agent_prompt <> '' AND NOT EXISTS (
                 SELECT 1 FROM runs r WHERE r.task_id = t.id AND (r.completed_at IS NULL AND r.started_at > ?1 OR r.completed_at IS NOT NULL AND r.reviewed_at IS NULL)
@@ -202,7 +207,7 @@ impl Store {
             let (task_id, created_at, position, runs, last_run_at): (i64, i64, i64, i64, Option<i64>) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
             Ok(Candidate {
-                due: DueTask { task_id, runs, last_run_at, action_items: 0, explores: false },
+                due: DueTask { task_id, runs, last_run_at, action_items: 0, reports: r.get(5)?, useful: r.get(6)?, explores: false },
                 created_at,
                 position,
                 since: last_run_at.unwrap_or(created_at),
@@ -421,6 +426,35 @@ mod tests {
         store.save_task(Some(late.id), space, None, "Late", "", "Do it").unwrap();
         assert_eq!(ids(&store.due().unwrap()), [c, a, b, late.id]);
         assert!(store.run(999).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_due_task_says_how_many_reports_were_useful() {
+        let (dir, store) = fixture("useful");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = store.save_task(None, space, None, "A", "", "Do it").unwrap().id;
+        let record = || {
+            let due = store.due().unwrap();
+            (due.tasks[0].runs, due.tasks[0].reports, due.tasks[0].useful)
+        };
+        assert_eq!(record(), (0, 0, 0));
+        ran(&store, task, 3, false);
+        ran(&store, task, 2, false);
+        let run = store.board().unwrap().runs[0].id;
+        store.set_run_useful(run, true).unwrap();
+        assert!(store.board().unwrap().runs[0].useful);
+        assert_eq!(record(), (2, 2, 1));
+
+        // One that expired brought no report, and there's nothing to judge.
+        let expired = store.start_run(task, "m").unwrap().id;
+        store.conn.execute("UPDATE runs SET started_at = 0 WHERE id = ?1", [expired]).unwrap();
+        assert!(store.set_run_useful(expired, true).is_err());
+        assert!(store.set_run_useful(999, true).is_err());
+        assert_eq!(record(), (3, 2, 1));
+
+        store.set_run_useful(run, false).unwrap();
+        assert_eq!(record(), (3, 2, 0));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

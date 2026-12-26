@@ -124,6 +124,8 @@ interface State {
   setRunExpiry: (minutes: number) => Promise<void>;
   /** Marks what came out of a run as looked at, which closes it, or not. */
   setRunReviewed: (id: string, reviewed: boolean) => Promise<void>;
+  /** Marks what came out of a run as useful, or not. */
+  setRunUseful: (id: string, useful: boolean) => Promise<void>;
   /** Puts the due tasks in this order, which makes it your own. */
   arrangeDue: (ids: string[]) => Promise<void>;
   /** Reads the runs again, after an agent started or handed in one. */
@@ -371,7 +373,7 @@ export const useStore = create<State>((set, get) => {
           const next = tasks[waiting];
           tasks[waiting] = { ...next, status: "running" };
           log.push(entry(next.runner ?? "claude", "roshi task next", next.title, sessionOf(next)));
-          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], result: "", startedAt: now, completedAt: null, reviewedAt: null, artifacts: [], suggestions: [] }, ...runs];
+          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], result: "", startedAt: now, completedAt: null, reviewedAt: null, useful: false, artifacts: [], suggestions: [] }, ...runs];
         } else {
           holding = true;
           if (!s.holding) {
@@ -591,6 +593,16 @@ export const useStore = create<State>((set, get) => {
       await inTurn(() => api.setRunReviewed(id, reviewed));
     } catch (e) {
       change(before);
+      set({ saveError: `Couldn't keep that: ${e}` });
+    }
+  },
+  setRunUseful: async (id, useful) => {
+    const change = (useful: boolean) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, useful } : r)) }));
+    change(useful);
+    try {
+      await inTurn(() => api.setRunUseful(id, useful));
+    } catch (e) {
+      change(!useful);
       set({ saveError: `Couldn't keep that: ${e}` });
     }
   },

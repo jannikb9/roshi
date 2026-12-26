@@ -64,6 +64,8 @@ pub struct Run {
     pub completed_at: Option<i64>,
     /// When you looked at what came out. Until then the run is open, and its task isn't due.
     pub reviewed_at: Option<i64>,
+    /// Whether you marked what came out as useful, which says how well its task does.
+    pub useful: bool,
     /// The names of the files that came out with it. The app loads each from `artifact::SCHEME` when it's shown.
     pub artifacts: Vec<String>,
     pub suggestions: Vec<Suggestion>,
@@ -158,6 +160,7 @@ pub(crate) fn run_from_row(row: &Row) -> rusqlite::Result<Run> {
         started_at: row.get("started_at")?,
         completed_at: row.get("completed_at")?,
         reviewed_at: row.get("reviewed_at")?,
+        useful: row.get("useful")?,
         artifacts: vec![],
         suggestions: vec![],
     })
@@ -231,7 +234,7 @@ fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 5] = [
+const UPGRADES: [&str; 6] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -246,6 +249,7 @@ const UPGRADES: [&str; 5] = [
     // What was done before runs were reviewed counts as reviewed, so that it doesn't hold up agents.
     "ALTER TABLE runs ADD COLUMN reviewed_at INTEGER;
     UPDATE runs SET reviewed_at = completed_at;",
+    "ALTER TABLE runs ADD COLUMN useful INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -532,6 +536,14 @@ impl Store {
         Ok(run)
     }
 
+    /// Marks what came out of a run as useful, or not. A run in progress has nothing to judge yet.
+    pub fn set_run_useful(&self, id: i64, useful: bool) -> Result<()> {
+        if sql(self.conn.execute("UPDATE runs SET useful = ?2 WHERE id = ?1 AND completed_at IS NOT NULL", params![id, useful]))? == 0 {
+            return Err("That run is gone or still in progress".into());
+        }
+        Ok(())
+    }
+
     /// What's in one of a run's artifacts, if it has it.
     pub fn artifact(&self, run_id: i64, name: &str) -> Result<Option<String>> {
         sql(self
@@ -698,6 +710,11 @@ pub async fn set_run_reviewed(id: i64, reviewed: bool) -> Result<Run> {
 }
 
 #[tauri::command]
+pub async fn set_run_useful(id: i64, useful: bool) -> Result<()> {
+    with_store(move |s| s.set_run_useful(id, useful)).await
+}
+
+#[tauri::command]
 pub async fn save_action_item(id: Option<i64>, title: String, description: String, priority: i64) -> Result<ActionItem> {
     with_store(move |s| s.save_action_item(id, &title, &description, priority)).await
 }
@@ -834,7 +851,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; ALTER TABLE runs DROP COLUMN reviewed_at; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);

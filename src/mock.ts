@@ -191,6 +191,7 @@ const run = (id: string, taskId: string, startedAgo: number, took: number | null
   completedAt: took === null ? null : start - startedAgo + took,
   // One is still to review.
   reviewedAt: took === null || id === "r7" ? null : start - startedAgo + took,
+  useful: ["r2", "r5"].includes(id),
   artifacts,
   suggestions,
 });
@@ -470,7 +471,7 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
       const value = 1 + items.reduce((sum, a) => sum + 0.5 ** ((now - a.createdAt) / (14 * DAY)), 0);
       const position = arranged.indexOf(t.id);
       return {
-        due: { taskId: t.id, runs: own.length, lastRunAt, actionItems: items.length, explores: false },
+        due: { taskId: t.id, runs: own.length, lastRunAt, actionItems: items.length, reports: own.filter((r) => r.completedAt !== null).length, useful: own.filter((r) => r.useful).length, explores: false },
         worth: value * (now - since),
         neglect: [own.length > 0 ? 1 : 0, since] as const,
         position: position < 0 ? Infinity : position,

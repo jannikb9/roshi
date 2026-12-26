@@ -43,6 +43,7 @@ pub fn run() {
             board::start_run,
             board::complete_run,
             board::set_run_reviewed,
+            board::set_run_useful,
             board::save_action_item,
             board::add_suggestion,
             board::set_action_item_done,

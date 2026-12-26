@@ -1,4 +1,4 @@
-import { Check, CircleCheck, CircleDot, FileCode, LoaderCircle, Plus, TimerOff, X } from "lucide-react";
+import { Check, CircleCheck, CircleDot, FileCode, LoaderCircle, Plus, ThumbsUp, TimerOff, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn, duration, plural, runState, timeAgo, type RunState } from "../lib/utils";
@@ -74,6 +74,11 @@ export function RunIcon({ run, className = "size-3.5" }: { run: Run; className?:
   return <CircleCheck className={cn("shrink-0 text-add", className)} />;
 }
 
+/** That you marked what came out of a run as useful, in a list of runs. */
+export function UsefulMark({ run }: { run: Run }) {
+  return run.useful && <ThumbsUp role="img" aria-label="Useful" className="size-3 shrink-0 text-accent" />;
+}
+
 /** "4 hours", or "90 minutes" when it isn't whole hours. */
 export const expiryText = (minutes: number) => (minutes % 60 ? plural(minutes, "minute") : plural(minutes / 60, "hour"));
 
@@ -90,7 +95,10 @@ function RunRow({ run, task, selected, onClick }: { run: Run; task: Task; select
         <span className="line-clamp-2 text-[13px] leading-[18px] text-fg-muted">{task.title}</span>
         <span className="mt-1 flex gap-2 text-[11.5px] text-fg-subtle">
           <span className="min-w-0 truncate">{run.model}</span>
-          <span className="tabular ml-auto shrink-0">{timeAgo(run.startedAt)}</span>
+          <span className="tabular ml-auto flex shrink-0 items-center gap-1.5">
+            <UsefulMark run={run} />
+            {timeAgo(run.startedAt)}
+          </span>
         </span>
       </span>
     </button>
@@ -103,12 +111,18 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
   const state = useRunState(run);
   const expiry = useStore((s) => s.settings.runExpiryMinutes);
   const setReviewed = useStore((s) => s.setRunReviewed);
+  const setUseful = useStore((s) => s.setRunUseful);
   const tab = "flex h-8 shrink-0 items-center gap-1.5 border-b-2 border-transparent text-[12px] text-fg-subtle hover:text-fg aria-selected:border-tab aria-selected:font-medium aria-selected:text-fg";
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <div className="border-b border-border-subtle px-5 pt-4">
         <div className="flex items-start gap-3">
           <h2 className="selectable min-w-0 flex-1 text-[15px] leading-5 font-semibold text-fg">{task.title}</h2>
+          {run.completedAt !== null && (
+            <Button variant="outline" aria-pressed={run.useful} className="-mt-1 aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent" onClick={() => void setUseful(run.id, !run.useful)}>
+              <ThumbsUp className="size-3.5" /> Useful
+            </Button>
+          )}
           {state === "review" && !footer && (
             <Button variant="outline" className="-mt-1 shrink-0" onClick={() => void setReviewed(run.id, true)}>
               <CircleCheck className="size-3.5 text-add" /> Mark as reviewed

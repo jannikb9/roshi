@@ -5,7 +5,7 @@ import { focusedSpace, useStore } from "../store";
 import type { DueOrder, DueTask, Run, Task } from "../types";
 import { SaveError } from "./Dialogs";
 import { Markdown, firstLine } from "./Markdown";
-import { expiryText, RunDetail, RunIcon } from "./RunHistory";
+import { expiryText, RunDetail, RunIcon, UsefulMark } from "./RunHistory";
 import { Ghost, useDrag } from "./useDrag";
 import { Button, Tooltip } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
@@ -23,6 +23,8 @@ const orders: [DueOrder, string, string][] = [
 ];
 
 const ago = (ms: number) => (timeAgo(ms) === "now" ? "just now" : `${timeAgo(ms)} ago`);
+/** How well a task did so far, as you judged it: "2 action items · 1 of 3 reports useful". */
+const record = (due: DueTask) => `${plural(due.actionItems, "action item")} · ${due.useful} of ${plural(due.reports, "report")} useful`;
 const row = "mb-0.5 flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left";
 const rowLook = (selected: boolean) => (selected ? "bg-bg-active" : "hover:bg-bg-hover");
 
@@ -274,17 +276,15 @@ function DueRow({
       <span className="min-w-0 flex-1">
         <span className={cn("mb-0.5 block text-[13px] leading-[18px] break-words", waiting ? "text-fg-muted" : "font-medium text-fg")}>{task.title}</span>
         <TaskPlace task={task} />
+        {due.reports > 0 && <span className="tabular mt-0.5 block text-[12px] leading-[18px] text-fg-subtle">{record(due)}</span>}
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-0.5 text-[12px] leading-[18px] text-fg-subtle">
-        <span className="flex items-center gap-2">
-          {due.explores && (
-            <span className="flex items-center gap-1 rounded-full bg-accent-soft px-1.5 text-accent">
-              <Compass className="size-3" /> Explores
-            </span>
-          )}
-          {due.lastRunAt === null ? "Never run" : `ran ${ago(due.lastRunAt)}`}
-        </span>
-        {due.actionItems > 0 && <span>{plural(due.actionItems, "action item")}</span>}
+      <span className="flex shrink-0 items-center gap-2 text-[12px] leading-[18px] text-fg-subtle">
+        {due.explores && (
+          <span className="flex items-center gap-1 rounded-full bg-accent-soft px-1.5 text-accent">
+            <Compass className="size-3" /> Explores
+          </span>
+        )}
+        {due.lastRunAt === null ? "Never run" : `ran ${ago(due.lastRunAt)}`}
       </span>
     </>
   );
@@ -362,6 +362,7 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
           {why}
           {due.explores && " It's on top to try what hasn't run in the longest time."}
         </p>
+        {due.reports > 0 && <p className="tabular mt-1 text-[13px] leading-5 text-fg-muted">So far: {record(due)}.</p>}
         {task.notes && <Markdown text={task.notes} className="selectable mt-3 max-w-[70ch] text-[13px] leading-5 text-fg-muted" />}
         <div className="mt-5 mb-1.5 flex items-center justify-between">
           <h3 className={title}>Agent prompt</h3>
@@ -376,6 +377,7 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
           <button key={run.id} type="button" onClick={() => set({ history: { taskId: task.id, runId: run.id } })} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-bg-hover">
             <RunIcon run={run} />
             <span className="min-w-0 flex-1 truncate text-fg-muted">{run.completedAt === null ? "Expired before it was handed in" : <Markdown text={firstLine(run.result)} className="truncate [&_*]:inline" />}</span>
+            <UsefulMark run={run} />
             <span className="shrink-0 text-[12px] text-fg-subtle">{ago(run.startedAt)}</span>
           </button>
         ))}

@@ -150,6 +150,9 @@ export const api = {
     if (isTauri) await invoke("set_run_reviewed", { id: num(id), reviewed });
   },
 
+  /** Marks what came out of a run as useful, or not. */
+  setRunUseful: async (id: string, useful: boolean): Promise<void> => (isTauri ? invoke("set_run_useful", { id: num(id), useful }) : undefined),
+
   setRunLimit: async (limit: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
     if (isTauri) return toDue(await invoke("set_run_limit", { limit }));
     mock.settings.runLimit = limit;
