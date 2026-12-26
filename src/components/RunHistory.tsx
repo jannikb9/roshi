@@ -114,7 +114,7 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
   const setUseful = useStore((s) => s.setRunUseful);
   const tab = "flex h-8 shrink-0 items-center gap-1.5 border-b-2 border-transparent text-[12px] text-fg-subtle hover:text-fg aria-selected:border-tab aria-selected:font-medium aria-selected:text-fg";
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="border-b border-border-subtle px-5 pt-4">
         <div className="flex items-start gap-3">
           <h2 className="selectable min-w-0 flex-1 text-[15px] leading-5 font-semibold text-fg">{task.title}</h2>

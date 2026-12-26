@@ -154,7 +154,7 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
   const done = () => setWriting(null);
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-7">
         {writing === "title" ? (
           <Editable label="Title" value={item.title} focus fresh={fresh} onSave={(text) => void update(item.id, { title: text })} onDone={done} className={cn(title, "w-full")} />
