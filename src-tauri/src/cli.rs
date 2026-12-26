@@ -14,15 +14,19 @@ const USAGE: &str = "Roshi keeps a list of due tasks. An agent asks for the one 
 
   roshi task next --model <model> [--json]
       Starts a run of the next due task and prints what to do, with the run's number and what the
-      task's problem space is about.
+      task's problem space is about. If earlier runs of the task left a memory, it prints that too.
       Prints that nothing is due when as many runs are open as you allow, or when every task with
       an agent prompt has an open run. A run is open until you've reviewed what came out.
 
-  roshi task done <run> --result <file> [--artifact <file.html>]… [--suggestions <file.json>]
+  roshi task done <run> --result <file> [--artifact <file.html>]… [--suggestions <file.json>] [--memory <file>]
       Completes the run. The result is Markdown, from a file or with - from standard input.
       Each artifact is an HTML page that came out of it, by its file name.
       Suggested action items are a JSON list of {\"title\", \"description\", \"priority\"}: the
       description is Markdown, the priority urgent, high, medium, low or none.
+      The memory is Markdown for the task's next run, which starts without knowing anything of this
+      one. You decide what it needs, such as which recordings were already watched, or how far you
+      got. It replaces the memory there was, so keep what still matters of that. Without --memory,
+      it stays as it is.
 
   roshi agent connected --pace <how often>
       Tells Roshi that you're scheduled to do its tasks, and how often, as in \"every hour\". Say it
@@ -142,16 +146,18 @@ fn next(words: &[&str]) -> Result<()> {
         }
     };
     let (space, description, group) = whereabouts(&store, &task)?;
+    let memory = store.memory(task.id)?;
     if json {
         let brief = json!({
             "run": run.id,
             "task": { "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes },
             "problemSpace": { "name": space, "description": description },
             "group": group,
+            "memory": memory,
         });
         println!("{brief}");
     } else {
-        println!("{}", brief(&task, &run, &space, &description, group.as_deref()));
+        println!("{}", brief(&task, &run, &space, &description, group.as_deref(), memory.as_deref()));
     }
     Ok(())
 }
@@ -166,8 +172,8 @@ fn whereabouts(store: &Store, task: &Task) -> Result<(String, String, Option<Str
     Ok((space, description, group))
 }
 
-/// What an agent reads: what the task is about, how to do it, and how to hand it in.
-fn brief(task: &Task, run: &Run, space: &str, description: &str, group: Option<&str>) -> String {
+/// What an agent reads: what the task is about, how to do it, what earlier runs left for it, and how to hand it in.
+fn brief(task: &Task, run: &Run, space: &str, description: &str, group: Option<&str>, memory: Option<&str>) -> String {
     let mut text = format!("Run {} of “{}”\n", run.id, task.title);
     text += &format!("Problem space: {space}\n");
     if let Some(group) = group {
@@ -180,18 +186,28 @@ fn brief(task: &Task, run: &Run, space: &str, description: &str, group: Option<&
     if !task.notes.is_empty() {
         text += &format!("\nDetails:\n{}\n", task.notes);
     }
+    if let Some(memory) = memory {
+        text += &format!("\nMemory, which earlier runs of this task left for you:\n{memory}\n");
+    }
     text += &format!(
         "\nWhen it's done, hand in what came out:\n  roshi task done {} --result result.md\n\
         Add --artifact page.html for each HTML page it made, and --suggestions suggestions.json for action\n\
-        items it suggests: [{{\"title\": \"…\", \"description\": \"Markdown\", \"priority\": \"high\"}}]",
+        items it suggests: [{{\"title\": \"…\", \"description\": \"Markdown\", \"priority\": \"high\"}}]\n\n\
+        The next run of this task starts without knowing anything of this one. Decide what it will need, such\n\
+        as which items you already looked at, so that it doesn't do them again, or how far you got. Write that\n\
+        to a file and add --memory memory.md. ",
         run.id
     );
+    text += match memory {
+        Some(_) => "It replaces the memory above, so keep what still matters of that and\ndrop the rest. Without --memory, it stays as it is.",
+        None => "If it needs nothing, leave --memory out.",
+    };
     text
 }
 
 fn finish(words: &[&str]) -> Result<()> {
     let options = options(words, &[])?;
-    options.only(&["--result", "--artifact", "--suggestions"])?;
+    options.only(&["--result", "--artifact", "--suggestions", "--memory"])?;
     let id = match options.rest.as_slice() {
         [id] => id.parse::<i64>().map_err(|_| format!("{id} isn't a run's number"))?,
         [] => return Err("Say which run is done: roshi task done <run> --result <file>".into()),
@@ -210,6 +226,7 @@ fn finish(words: &[&str]) -> Result<()> {
         Some(file) => suggestions(&read(file)?).map_err(|e| format!("{file}: {e}"))?,
         None => vec![],
     };
+    let memory = options.one("--memory")?.map(read).transpose()?;
     let store = Store::open()?;
     // Said plainly, since an agent that gets it wrong reads this.
     let before = store.run(id)?;
@@ -217,7 +234,7 @@ fn finish(words: &[&str]) -> Result<()> {
         return Err(format!("Run {id} is already done"));
     }
     let expired = now_ms() - before.started_at > store.settings()?.run_expiry_minutes * 60 * 1000;
-    let run = store.complete_run(id, &result, &artifacts, &suggestions)?;
+    let run = store.complete_run(id, &result, &artifacts, &suggestions, memory.as_deref())?;
     let mut done = format!("Run {} is done", run.id);
     let counts: Vec<String> = [(run.artifacts.len(), "artifact"), (run.suggestions.len(), "suggested action item")]
         .into_iter()
@@ -228,6 +245,9 @@ fn finish(words: &[&str]) -> Result<()> {
         done += &format!(", with {}", counts.join(" and "));
     }
     done += ".";
+    if run.memory.is_some() {
+        done += " The task's next run gets the memory you left.";
+    }
     if expired {
         done += " It had expired, so its task may have been handed out again meanwhile.";
     }
@@ -297,12 +317,28 @@ mod tests {
             let task = store.save_task(None, space_id, None, "Chart", "", "Make a chart.").unwrap();
             let run = store.start_run(task.id, "model").unwrap();
             let (space, description, group) = whereabouts(&store, &task).unwrap();
-            brief(&task, &run, &space, &description, group.as_deref())
+            brief(&task, &run, &space, &description, group.as_deref(), None)
         };
         let text = read(space.id);
         assert!(text.contains("Problem space: Activation\n\nAbout the problem space:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
         let text = read(bare.id);
         assert!(text.contains("Problem space: Payment\n\nWhat to do:\nMake a chart.\n"), "{text}");
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_agent_reads_what_earlier_runs_left() {
+        let path = std::env::temp_dir().join(format!("roshi-brief-memory-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = Store::open_at(&path).unwrap();
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = store.save_task(None, space, None, "Watch", "", "Watch ten.").unwrap();
+        let run = store.start_run(task.id, "model").unwrap();
+        let text = brief(&task, &run, "A", "", None, None);
+        assert!(!text.contains("earlier runs") && text.contains("--memory memory.md. If it needs nothing"), "{text}");
+        let text = brief(&task, &run, "A", "", None, Some("Watched: s1"));
+        assert!(text.contains("left for you:\nWatched: s1\n\nWhen it's done") && text.contains("It replaces the memory above"), "{text}");
         drop(store);
         let _ = std::fs::remove_file(&path);
     }

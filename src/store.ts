@@ -420,7 +420,7 @@ export const useStore = create<State>((set, get) => {
           const next = tasks[waiting];
           tasks[waiting] = { ...next, status: "running" };
           log.push(entry(next.runner ?? "claude", "roshi task next", next.title, sessionOf(next)));
-          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], result: "", startedAt: now, completedAt: null, reviewedAt: null, useful: false, artifacts: [], suggestions: [] }, ...runs];
+          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], result: "", startedAt: now, completedAt: null, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }, ...runs];
         } else {
           holding = true;
           if (!s.holding) {

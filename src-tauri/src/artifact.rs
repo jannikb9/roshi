@@ -51,7 +51,7 @@ mod tests {
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
         let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
         let run = store.start_run(task, "claude-opus-5-5").unwrap().id;
-        store.complete_run(run, "Done", &[Artifact { name: "Für dich.html".into(), content: "<h1>Hi</h1>".into() }], &[]).unwrap();
+        store.complete_run(run, "Done", &[Artifact { name: "Für dich.html".into(), content: "<h1>Hi</h1>".into() }], &[], None).unwrap();
 
         let get = |path: &str| respond(path, || Store::open_at(&db));
         let found = get(&format!("/{run}/F%C3%BCr%20dich.html"));

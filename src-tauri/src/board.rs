@@ -14,6 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const APP_IDENTIFIER: &str = "dev.jb.roshi";
 const DB_FILE: &str = "roshi.db";
 
+/// How long a task's memory may be. Every run reads all of it, and agents' tools cut off long output.
+pub const MEMORY_LIMIT: usize = 20_000;
+
 const GONE: &str = "That action item is gone";
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -66,6 +69,8 @@ pub struct Run {
     pub reviewed_at: Option<i64>,
     /// Whether you marked what came out as useful, which says how well its task does.
     pub useful: bool,
+    /// What it left for the task's next runs, in Markdown, if it changed that: see `Store::memory`.
+    pub memory: Option<String>,
     /// The names of the files that came out with it. The app loads each from `artifact::SCHEME` when it's shown.
     pub artifacts: Vec<String>,
     pub suggestions: Vec<Suggestion>,
@@ -172,6 +177,7 @@ pub(crate) fn run_from_row(row: &Row) -> rusqlite::Result<Run> {
         completed_at: row.get("completed_at")?,
         reviewed_at: row.get("reviewed_at")?,
         useful: row.get("useful")?,
+        memory: row.get("memory")?,
         artifacts: vec![],
         suggestions: vec![],
     })
@@ -247,7 +253,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 8] = [
+const UPGRADES: [&str; 9] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -274,6 +280,7 @@ const UPGRADES: [&str; 8] = [
     );",
     // As JSON, since they're Linear's and only ever read with their action item.
     "ALTER TABLE action_items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]';",
+    "ALTER TABLE runs ADD COLUMN memory TEXT;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -314,6 +321,16 @@ pub(crate) fn begin_run(conn: &Connection, task_id: i64, model: &str) -> Result<
     sql(conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![LAST_RUN, run.id.to_string()]))?;
     sql(conn.execute(&format!("UPDATE tasks SET due_position = {LAST} WHERE id = ?1"), [task_id]))?;
     Ok(run)
+}
+
+/// The run that last wrote a task's memory, what it wrote and when.
+fn last_memory(conn: &Connection, task_id: i64) -> rusqlite::Result<Option<(i64, String, i64)>> {
+    conn.query_row(
+        "SELECT id, memory, completed_at FROM runs WHERE task_id = ?1 AND memory IS NOT NULL ORDER BY completed_at DESC, id DESC LIMIT 1",
+        [task_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
 }
 
 pub struct Store {
@@ -523,14 +540,35 @@ impl Store {
         Ok(run)
     }
 
+    /// What a task's runs know from the ones before: what the last one to write any left. Each that
+    /// writes it replaces all of it, so that it can also drop what no longer matters.
+    pub fn memory(&self, task_id: i64) -> Result<Option<String>> {
+        Ok(sql(last_memory(&self.conn, task_id))?.map(|(_, memory, _)| memory))
+    }
+
     /// Completes a run with what came out of it: all of it, or nothing if any of it can't be kept.
-    pub fn complete_run(&self, id: i64, result: &str, artifacts: &[Artifact], suggestions: &[NewSuggestion]) -> Result<Run> {
+    /// Without `memory`, the task's stays as it is.
+    pub fn complete_run(&self, id: i64, result: &str, artifacts: &[Artifact], suggestions: &[NewSuggestion], memory: Option<&str>) -> Result<Run> {
         let result = required(result, "The result")?;
+        let mut memory = memory.map(|m| required(m, "The memory")).transpose()?;
+        if let Some(length) = memory.as_ref().map(|m| m.chars().count()).filter(|&n| n > MEMORY_LIMIT) {
+            return Err(format!("The memory is {length} characters long, and {MEMORY_LIMIT} is the most it can be. Shorten it to what the next run needs, and hand in again."));
+        }
         // Dropped without a commit, it undoes everything.
-        let tx = sql(self.conn.unchecked_transaction())?;
+        let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
+        if let Some(late) = &mut memory {
+            let run = sql(tx.query_row("SELECT * FROM runs WHERE id = ?1", [id], run_from_row).optional())?.ok_or("That run is gone or already completed")?;
+            // It expired and another run changed the memory meanwhile, which this one hasn't read: neither
+            // replaces the other, and the next run sorts it out.
+            if let Some((other, newer, at)) = sql(last_memory(&tx, run.task_id))? {
+                if at > run.started_at {
+                    *late = format!("{newer}\n\n---\n\nRun {id} started before run {other} wrote the above, and was handed in after it. It left this:\n\n{late}");
+                }
+            }
+        }
         let completed = tx.query_row(
-            "UPDATE runs SET result = ?2, completed_at = ?3 WHERE id = ?1 AND completed_at IS NULL RETURNING *",
-            params![id, result, now_ms()],
+            "UPDATE runs SET result = ?2, completed_at = ?3, memory = ?4 WHERE id = ?1 AND completed_at IS NULL RETURNING *",
+            params![id, result, now_ms(), memory],
             run_from_row,
         );
         let mut run = sql(completed.optional())?.ok_or("That run is gone or already completed")?;
@@ -740,8 +778,8 @@ pub async fn start_run(task_id: i64, model: String) -> Result<Run> {
 }
 
 #[tauri::command]
-pub async fn complete_run(id: i64, result: String, artifacts: Vec<Artifact>, suggestions: Vec<NewSuggestion>) -> Result<Run> {
-    with_store(move |s| s.complete_run(id, &result, &artifacts, &suggestions)).await
+pub async fn complete_run(id: i64, result: String, artifacts: Vec<Artifact>, suggestions: Vec<NewSuggestion>, memory: Option<String>) -> Result<Run> {
+    with_store(move |s| s.complete_run(id, &result, &artifacts, &suggestions, memory.as_deref())).await
 }
 
 #[tauri::command]
@@ -896,7 +934,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
@@ -930,7 +968,7 @@ mod tests {
         let first = store.start_run(task, "claude-opus-5-5").unwrap();
         assert_eq!((first.task_id, first.model.as_str(), first.result.as_str(), first.completed_at), (task, "claude-opus-5-5", "", None));
         let second = store.start_run(task, "claude-haiku-5-5").unwrap();
-        let done = store.complete_run(first.id, " 12 of 40 ", &[html("index.html"), html("By day.html")], &[]).unwrap();
+        let done = store.complete_run(first.id, " 12 of 40 ", &[html("index.html"), html("By day.html")], &[], None).unwrap();
         assert!(done.completed_at.unwrap() >= done.started_at);
         assert_eq!((done.result.as_str(), done.artifacts.as_slice()), ("12 of 40", ["index.html".to_string(), "By day.html".to_string()].as_slice()));
         // The latest first, as they were left.
@@ -939,10 +977,10 @@ mod tests {
         assert_eq!(store.artifact(second.id, "index.html").unwrap(), None);
 
         // What can't be kept as a whole leaves the run in progress.
-        assert!(store.complete_run(first.id, "Again", &[], &[]).is_err());
-        assert!(store.complete_run(second.id, " ", &[], &[]).is_err());
+        assert!(store.complete_run(first.id, "Again", &[], &[], None).is_err());
+        assert!(store.complete_run(second.id, " ", &[], &[], None).is_err());
         for bad in [vec![html("index.html"), html("index.html")], vec![html("../index.html")], vec![html("notes.txt")]] {
-            assert!(store.complete_run(second.id, "Done", &bad, &[]).is_err());
+            assert!(store.complete_run(second.id, "Done", &bad, &[], None).is_err());
         }
         assert_eq!(store.board().unwrap().runs[0], second);
         assert!(store.start_run(999, "claude-opus-5-5").is_err());
@@ -956,6 +994,39 @@ mod tests {
     }
 
     #[test]
+    fn a_run_leaves_a_memory_for_the_next() {
+        let (dir, store) = fixture("memory");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = |title| store.save_task(None, space, None, title, "", "").unwrap().id;
+        let (watch, other) = (task("Watch"), task("Other"));
+        let start = || store.start_run(watch, "m").unwrap().id;
+        let left = || store.memory(watch).unwrap();
+        assert_eq!(left(), None);
+        assert_eq!(store.complete_run(start(), "Done", &[], &[], Some(" Watched: s1 ")).unwrap().memory.as_deref(), Some("Watched: s1"));
+        assert_eq!((left().as_deref(), store.memory(other).unwrap()), (Some("Watched: s1"), None));
+
+        // One that leaves none keeps it, and one that does replaces it.
+        store.complete_run(start(), "Done", &[], &[], None).unwrap();
+        assert_eq!(left().unwrap(), "Watched: s1");
+        store.complete_run(start(), "Done", &[], &[], Some("Watched: s1, s2")).unwrap();
+        assert_eq!(left().unwrap(), "Watched: s1, s2");
+
+        // Nothing is lost to a file that's empty or too long.
+        let run = start();
+        assert!(store.complete_run(run, "Done", &[], &[], Some(" ")).is_err());
+        assert!(store.complete_run(run, "Done", &[], &[], Some(&"é".repeat(MEMORY_LIMIT + 1))).unwrap_err().contains("20001"));
+        assert!(store.run(run).unwrap().completed_at.is_none());
+        assert_eq!(left().unwrap(), "Watched: s1, s2");
+
+        // Nor to a run that hasn't read what another wrote meanwhile.
+        store.conn.execute("UPDATE runs SET started_at = 0 WHERE id = ?1", [run]).unwrap();
+        store.complete_run(run, "Late", &[], &[], Some("Watched: s1, s3")).unwrap();
+        let both = left().unwrap();
+        assert!(both.starts_with("Watched: s1, s2\n") && both.ends_with("\nWatched: s1, s3"), "{both}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_suggestion_becomes_an_action_item_once() {
         let (dir, store) = fixture("actions");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
@@ -964,9 +1035,9 @@ mod tests {
 
         // All of a run's suggestions are kept, or it stays in progress.
         let run = store.start_run(task, "claude-opus-5-5").unwrap().id;
-        assert!(store.complete_run(run, "Done", &[], &[new("Fix it", 1), new("Not a priority", 5)]).is_err());
-        assert!(store.complete_run(run, "Done", &[], &[new(" ", 1)]).is_err());
-        let run = store.complete_run(run, "Done", &[], &[new("Fix it", 1), new("Look again", 0)]).unwrap();
+        assert!(store.complete_run(run, "Done", &[], &[new("Fix it", 1), new("Not a priority", 5)], None).is_err());
+        assert!(store.complete_run(run, "Done", &[], &[new(" ", 1)], None).is_err());
+        let run = store.complete_run(run, "Done", &[], &[new("Fix it", 1), new("Look again", 0)], None).unwrap();
         assert_eq!(store.board().unwrap().runs, [run.clone()]);
         let suggestion = &run.suggestions[0];
         assert_eq!((suggestion.title.as_str(), suggestion.description.as_str(), suggestion.priority), ("Fix it", "Why", 1));

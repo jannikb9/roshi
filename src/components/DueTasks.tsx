@@ -350,6 +350,8 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
   const showBoard = useStore((s) => s.showBoard);
   const allRuns = useStore((s) => s.runs);
   const runs = allRuns.filter((r) => r.taskId === task.id);
+  // As the next agent gets it: what the run handed in last left, of those that left any.
+  const memory = runs.filter((r) => r.memory).sort((a, b) => b.completedAt! - a.completedAt!)[0]?.memory;
   const why =
     index >= slots
       ? `Number ${index + 1} in line. It waits until fewer runs are open.`
@@ -373,6 +375,13 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
           </Button>
         </div>
         <div className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 font-mono text-[12px] leading-5 break-words whitespace-pre-wrap text-fg-muted">{task.agentPrompt}</div>
+        {memory && (
+          <>
+            <h3 className={cn(title, "mt-6 mb-0.5")}>Memory</h3>
+            <p className="mb-1.5 text-[12px] text-fg-subtle">What earlier runs left for the next one.</p>
+            <Markdown text={memory} className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 text-[13px] leading-5 text-fg-muted" />
+          </>
+        )}
         <h3 className={cn(title, "mt-6 mb-1")}>Runs</h3>
         {runs.length === 0 && <p className="text-[13px] text-fg-subtle">No agent has run this task yet.</p>}
         {runs.map((run) => (

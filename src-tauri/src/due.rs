@@ -368,7 +368,7 @@ mod tests {
     fn ran(store: &Store, task: i64, days: i64, paid: bool) {
         let run = store.start_run(task, "m").unwrap().id;
         let suggestions = if paid { vec![NewSuggestion { title: "Fix".into(), description: String::new(), priority: 0 }] } else { vec![] };
-        let run = store.complete_run(run, "Done", &[], &suggestions).unwrap();
+        let run = store.complete_run(run, "Done", &[], &suggestions, None).unwrap();
         store.set_run_reviewed(run.id, true).unwrap();
         let at = now_ms() - days * DAY;
         store.conn.execute("UPDATE runs SET started_at = ?2, completed_at = ?2 WHERE id = ?1", params![run.id, at]).unwrap();
@@ -394,7 +394,7 @@ mod tests {
         assert!(store.next_task(" ").is_err());
 
         // Done, it waits for you to review it, and then it's due again.
-        store.complete_run(run.id, "Done", &[], &[]).unwrap();
+        store.complete_run(run.id, "Done", &[], &[], None).unwrap();
         assert!(ids(&store.due().unwrap()).is_empty());
         assert!(store.set_run_reviewed(run.id, true).unwrap().reviewed_at.is_some());
         assert_eq!(ids(&store.due().unwrap()), [a]);
@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(started(store.next_task("m").unwrap()).0.id, b);
         assert_eq!(ids(&store.due().unwrap()), [c, a]);
         let run = store.run(store.board().unwrap().runs[0].id).unwrap();
-        store.complete_run(run.id, "Done", &[], &[]).unwrap();
+        store.complete_run(run.id, "Done", &[], &[], None).unwrap();
         store.set_run_reviewed(run.id, true).unwrap();
         assert_eq!(ids(&store.due().unwrap()), [c, a, b]);
 
@@ -513,7 +513,7 @@ mod tests {
 
         // A run in progress and one to review fill both.
         let first = started(store.next_task("m").unwrap()).1;
-        store.complete_run(first.id, "Done", &[], &[]).unwrap();
+        store.complete_run(first.id, "Done", &[], &[], None).unwrap();
         let second = started(store.next_task("m").unwrap()).1;
         let due = store.due().unwrap();
         assert_eq!((due.slots, due.open, due.tasks.len()), (0, 2, 2));
@@ -531,7 +531,7 @@ mod tests {
         let due = store.due().unwrap();
         assert_eq!((due.slots, due.open, due.tasks.len()), (1, 1, 3));
         assert!(due.tasks.iter().any(|t| t.task_id == second.task_id));
-        assert!(store.complete_run(second.id, "Late", &[], &[]).is_ok());
+        assert!(store.complete_run(second.id, "Late", &[], &[], None).is_ok());
         assert_eq!(store.due().unwrap().slots, 0);
 
         assert!(store.set_run_limit(0).is_err());

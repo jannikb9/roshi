@@ -69,6 +69,8 @@ export interface Run {
   reviewedAt: number | null;
   /** Whether you marked what came out as useful, which says how well its task does. */
   useful: boolean;
+  /** What it left for the task's next runs, in Markdown, or `null` if it left the memory as it was. */
+  memory: string | null;
   /** The names of the files that came out with it: HTML so far, for results that are a small website. */
   artifacts: string[];
   suggestions: Suggestion[];

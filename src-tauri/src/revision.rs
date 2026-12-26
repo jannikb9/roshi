@@ -99,6 +99,9 @@ struct RunRow {
     completed_at: Option<i64>,
     reviewed_at: Option<i64>,
     useful: bool,
+    /// Boards saved before there was any don't have it.
+    #[serde(default)]
+    memory: Option<String>,
     artifacts: Vec<Artifact>,
     suggestions: Vec<Suggestion>,
 }
@@ -235,6 +238,7 @@ impl Contents {
                     completed_at: r.get("completed_at")?,
                     reviewed_at: r.get("reviewed_at")?,
                     useful: r.get("useful")?,
+                    memory: r.get("memory")?,
                     artifacts: artifacts.remove(&id).unwrap_or_default(),
                     suggestions: suggestions.remove(&id).unwrap_or_default(),
                 })
@@ -319,8 +323,8 @@ impl Contents {
         }
         for r in &self.runs {
             tx.execute(
-                "INSERT INTO runs (id, task_id, model, result, started_at, completed_at, reviewed_at, useful) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![r.id, r.task_id, r.model, r.result, r.started_at, r.completed_at, r.reviewed_at, r.useful],
+                "INSERT INTO runs (id, task_id, model, result, started_at, completed_at, reviewed_at, useful, memory) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![r.id, r.task_id, r.model, r.result, r.started_at, r.completed_at, r.reviewed_at, r.useful, r.memory],
             )?;
             for a in &r.artifacts {
                 tx.execute("INSERT INTO artifacts (run_id, name, content) VALUES (?1, ?2, ?3)", params![r.id, a.name, a.content])?;
@@ -569,7 +573,7 @@ mod tests {
         let run = store.start_run(done, "m").unwrap().id;
         let artifacts = [Artifact { name: "b.html".into(), content: "<h1>“Hi”</h1>".into() }, Artifact { name: "a.html".into(), content: "A".into() }];
         let suggestions = [NewSuggestion { title: "Fix it".into(), description: "Soon".into(), priority: 2 }, NewSuggestion { title: "Not this".into(), description: String::new(), priority: 0 }];
-        let run = store.complete_run(run, "# Done", &artifacts, &suggestions).unwrap();
+        let run = store.complete_run(run, "# Done", &artifacts, &suggestions, Some("Watched: s1")).unwrap();
         store.set_run_reviewed(run.id, true).unwrap();
         store.set_run_useful(run.id, true).unwrap();
         let item = store.add_suggestion(run.suggestions[0].id).unwrap().id;
@@ -615,14 +619,18 @@ mod tests {
     }
 
     #[test]
-    fn reads_boards_from_before_there_were_labels() {
+    fn reads_boards_from_before_there_were_labels_and_memory() {
         let (dir, store) = fixture("no-labels");
         fill(&store);
         let mut before = contents(&store);
         before.action_items.iter_mut().for_each(|item| item.labels.clear());
+        before.runs.iter_mut().for_each(|run| run.memory = None);
         let mut board = serde_json::to_value(&before).unwrap();
         for item in board["actionItems"].as_array_mut().unwrap() {
             item.as_object_mut().unwrap().remove("labels").unwrap();
+        }
+        for run in board["runs"].as_array_mut().unwrap() {
+            run.as_object_mut().unwrap().remove("memory").unwrap();
         }
         assert_eq!(serde_json::from_value::<Contents>(board).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -710,16 +718,16 @@ mod tests {
 
         let said = store.restore_revision(saved.id, true).unwrap();
         assert_eq!((said.kept, said.lost), (vec!["Count".to_string()], vec!["New".to_string()]));
-        assert!(store.complete_run(goes, "Late", &[], &[]).is_err());
+        assert!(store.complete_run(goes, "Late", &[], &[], None).is_err());
         // Its number isn't given to another run, which would then get its result.
         assert!(store.start_run(task, "m").unwrap().id > goes);
-        assert_eq!(store.complete_run(stays, "In time", &[], &[]).unwrap().task_id, task);
+        assert_eq!(store.complete_run(stays, "In time", &[], &[], None).unwrap().task_id, task);
 
         // Going back brings the one that went, and leaves out what was handed in since.
         let before = store.revisions().unwrap().remove(0);
         store.restore_revision(before.id, true).unwrap();
         assert!(store.run(stays).is_err());
-        assert_eq!(store.complete_run(goes, "After all", &[], &[]).unwrap().task_id, new);
+        assert_eq!(store.complete_run(goes, "After all", &[], &[], None).unwrap().task_id, new);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -737,14 +745,14 @@ mod tests {
         let now = contents(&store);
         assert_eq!(now.runs.len(), 2);
         assert!(now.runs.iter().any(|r| r.id > live.id && r.result == "# Done" && r.artifacts.len() == 2));
-        assert_eq!(store.complete_run(live.id, "Mine", &[], &[]).unwrap().task_id, task);
+        assert_eq!(store.complete_run(live.id, "Mine", &[], &[], None).unwrap().task_id, task);
 
         // A task that only has the same number isn't the same one.
         let live = store.start_run(task, "m").unwrap();
         file.tasks.iter_mut().for_each(|t| t.created_at -= 1);
         std::fs::write(&path, encode(&file, 0).unwrap()).unwrap();
         assert_eq!(store.import_from(&path, true).unwrap().lost, ["Count"]);
-        assert!(store.complete_run(live.id, "Mine", &[], &[]).is_err());
+        assert!(store.complete_run(live.id, "Mine", &[], &[], None).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

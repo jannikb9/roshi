@@ -183,7 +183,7 @@ export const tasks: Task[] = sampleTasks.map((task) => ({
 /** The model each runner of the sample uses. */
 export const modelOf = { claude: "claude-opus-5-5", haiku: "claude-haiku-5-5" } as const;
 
-const run = (id: string, taskId: string, startedAgo: number, took: number | null, result = "", artifacts: string[] = [], suggestions: Suggestion[] = []): Run => ({
+const run = (id: string, taskId: string, startedAgo: number, took: number | null, result = "", artifacts: string[] = [], suggestions: Suggestion[] = [], memory: string | null = null): Run => ({
   id,
   taskId,
   model: modelOf[tasks.find((t) => t.id === taskId)!.runner!],
@@ -193,6 +193,7 @@ const run = (id: string, taskId: string, startedAgo: number, took: number | null
   // One is still to review.
   reviewedAt: took === null || id === "r7" ? null : start - startedAgo + took,
   useful: ["r2", "r5"].includes(id),
+  memory,
   artifacts,
   suggestions,
 });
@@ -203,8 +204,8 @@ export const runs: Run[] = [
   run("r8", "t5", 54 * MIN, null),
   run("r7", "t12", 3 * HOUR, 48 * MIN, "**12 of 15** people looked for the return label in the order confirmation email before their account.\n\n- The help page was opened twice.\n- Three people resized the window to read the label.", [], [
     { id: "s4", title: "Link to the return label from the order confirmation email", description: "12 of 15 people went to that email first.", priority: 3 },
-  ]),
-  run("r6", "t11", 5 * HOUR, 72 * MIN, "All 20 returns were registered. Photos taken on a phone show sideways in 6 of them."),
+  ], "People already watched: P1 to P15. Start at P16.\n\nThe return label page is at `/returns/label`."),
+  run("r6", "t11", 5 * HOUR, 72 * MIN, "All 20 returns were registered. Photos taken on a phone show sideways in 6 of them.", [], [], "Orders already returned: 1001 to 1020."),
   run("r5", "t9", 9 * HOUR, 4 * MIN, "Accounts that never order rose from **12%** to **19%** over eight weeks."),
   run("r4", "t7", 18 * HOUR, 55 * MIN, "In 8 of 25 sessions the confirmation link opened the sign-in page without saying that it had worked."),
   run("r3", "t3", 21 * HOUR, 3 * MIN, "Fewest checkouts are completed on Mondays: 14 points below the other weekdays.", ["weekdays.html"]),

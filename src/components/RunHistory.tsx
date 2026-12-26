@@ -180,6 +180,12 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
               ))}
             </section>
           )}
+          {run.memory && (
+            <section className="mt-6 max-w-[70ch]">
+              <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Memory for the next run</h3>
+              <Markdown text={run.memory} className="rounded-lg border border-border-subtle bg-bg px-3 py-2.5 text-[12px] leading-[18px]" />
+            </section>
+          )}
         </div>
       )}
       {footer}
