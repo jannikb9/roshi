@@ -1,8 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { hasAgents, useStore } from "../store";
 import type { Task } from "../types";
+import { Markdown } from "./Markdown";
 import { Button, Kbd } from "./ui";
 
 /** Whether something is being written in place: then Esc only ends that. */
@@ -107,7 +108,7 @@ export function ShortcutsDialog() {
   );
 }
 
-/** The one place where a task's agent prompt is shown. */
+/** Where a task's agent prompt is written. Its Markdown shows formatted until you click into it, as a description's does. */
 export function AgentPromptDialog() {
   const task = useStore((s) => s.tasks.find((t) => t.id === s.promptOf));
   return task ? <AgentPrompt key={task.id} task={task} /> : null;
@@ -129,19 +130,7 @@ function AgentPrompt({ task }: { task: Task }) {
   return (
     <Sheet open onClose={close} keep title="Agent prompt" className="flex max-h-[85vh] w-[600px] max-w-[calc(100vw-32px)] flex-col">
       <p className="mt-0.5 truncate text-[12px] text-fg-subtle">{task.title}</p>
-      <textarea
-        aria-label="Agent prompt"
-        autoFocus
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter" || !e.metaKey || e.nativeEvent.isComposing) return;
-          e.preventDefault();
-          void save();
-        }}
-        placeholder="How should an agent do this task?"
-        className="selectable mt-3 h-80 min-h-24 resize-none rounded-md border border-border bg-bg-inset px-3 py-2.5 text-[13px] leading-5 text-fg outline-none placeholder:text-fg-faint focus:border-accent"
-      />
+      <PromptField text={text} onChange={setText} onSave={() => void save()} />
       {failed && saveError && <p role="alert" className="mt-2 text-[12px] break-words text-del">{saveError}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button onClick={close}>Cancel</Button>
@@ -150,5 +139,76 @@ function AgentPrompt({ task }: { task: Task }) {
         </Button>
       </div>
     </Sheet>
+  );
+}
+
+const promptBox = "selectable min-h-0 flex-1 rounded-md border border-border bg-bg-inset px-3 py-2.5 text-[13px] leading-5 outline-none focus:border-accent";
+
+/** A part of its own because the dialog's content comes after the dialog: only then is there something to focus. */
+function PromptField({ text, onChange, onSave }: { text: string; onChange: (text: string) => void; onSave: () => void }) {
+  const [writing, setWriting] = useState(!text);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const shown = useRef<HTMLDivElement>(null);
+  /** How far it was scrolled when writing started, to go on from there. */
+  const scrolled = useRef(0);
+  useEffect(() => {
+    if (writing) {
+      const el = field.current!;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollTop = scrolled.current;
+    } else if (document.activeElement === document.body) {
+      shown.current!.focus({ preventScroll: true });
+    }
+  }, [writing]);
+  const write = () => {
+    scrolled.current = shown.current!.scrollTop;
+    setWriting(true);
+  };
+  /** Nothing to show formatted: then it stays a field. */
+  const stopWriting = () => text.trim() && setWriting(false);
+  return (
+    <div
+      className="mt-3 flex h-80 min-h-24 flex-col"
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || !e.metaKey || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        onSave();
+      }}
+    >
+      {writing ? (
+        <textarea
+          ref={field}
+          // With something written, Esc shows it formatted, and only then closes the dialog.
+          data-editing={text.trim() ? true : undefined}
+          aria-label="Agent prompt"
+          value={text}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={(e) => {
+            // Still the active one: it's the window that was left, and writing goes on after.
+            if (document.activeElement !== e.currentTarget) stopWriting();
+          }}
+          onKeyDown={(e) => e.key === "Escape" && !e.nativeEvent.isComposing && stopWriting()}
+          placeholder="How should an agent do this task?"
+          className={cn(promptBox, "resize-none text-fg placeholder:text-fg-faint")}
+        />
+      ) : (
+        <div
+          ref={shown}
+          role="button"
+          tabIndex={0}
+          aria-label="Edit agent prompt"
+          onClick={write}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.metaKey) return;
+            e.preventDefault();
+            write();
+          }}
+          className={cn(promptBox, "cursor-text overflow-y-auto text-fg-muted")}
+        >
+          <Markdown text={text} />
+        </div>
+      )}
+    </div>
   );
 }
