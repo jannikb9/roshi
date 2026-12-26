@@ -2,6 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { ChevronRight, CirclePause, Minus, Pause, Play, Plus, SquareTerminal } from "lucide-react";
 import { cn, plural } from "../lib/utils";
 import { focusedSpace, hasAgents, openCount, useStore } from "../store";
+import { ConnectAgentButton } from "./ConnectAgent";
 import { CheckBox, IconButton, Tooltip, TooltipLine } from "./ui";
 
 /** Where you are on the board, what's shown, and how full it is. */
@@ -13,7 +14,7 @@ export function TopBar() {
   const unread = s.items.filter((i) => i.unread && i.state === "open").length;
 
   return (
-    <header data-tauri-drag-region className="flex h-13 shrink-0 items-center gap-3 border-b border-border-subtle bg-bg px-4">
+    <header data-tauri-drag-region className="flex h-13 shrink-0 items-center gap-3 border-b border-border-subtle bg-bg pr-5 pl-4">
       <nav className="flex min-w-0 items-center gap-1 text-[13px]">
         <button type="button" onClick={s.focusBoard} className={cn("rounded-md px-1.5 py-0.5 font-semibold hover:bg-bg-hover", space ? "text-fg-subtle" : "text-fg")}>
           Board
@@ -44,6 +45,7 @@ export function TopBar() {
 
         {/* What agents reported, and what controls them: there are none in the app yet. */}
         {hasAgents && <AgentControls />}
+        <ConnectAgentButton />
       </div>
     </header>
   );

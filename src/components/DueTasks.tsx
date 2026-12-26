@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { cn, plural, runState, timeAgo } from "../lib/utils";
 import { focusedSpace, useStore } from "../store";
 import type { DueOrder, DueTask, Run, Task } from "../types";
+import { ConnectAgentButton } from "./ConnectAgent";
 import { SaveError } from "./Dialogs";
 import { Markdown, firstLine } from "./Markdown";
 import { expiryText, RunDetail, RunIcon, UsefulMark } from "./RunHistory";
@@ -92,6 +93,7 @@ export function DueTasks() {
         <Button className="text-fg-subtle" onClick={() => set({ history: { taskId: null } })}>
           <History className="size-3.5" /> Run history
         </Button>
+        <ConnectAgentButton />
       </ViewHeader>
       <div className="relative flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-3 pb-8">

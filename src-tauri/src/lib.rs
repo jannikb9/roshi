@@ -53,6 +53,7 @@ pub fn run() {
             due::arrange_due,
             due::set_run_limit,
             due::set_run_expiry,
+            due::forget_agent,
             linear::linear_teams,
             linear::linear_connect,
             linear::linear_login,

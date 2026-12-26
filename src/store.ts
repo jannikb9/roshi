@@ -58,6 +58,8 @@ interface State {
   showResolved: boolean;
   logOpen: boolean;
   shortcutsOpen: boolean;
+  /** Whether the dialog with the prompt that schedules an agent is open. */
+  connectOpen: boolean;
   editing: Editing | null;
   /** The task whose agent prompt is open in its dialog. */
   promptOf: string | null;
@@ -122,13 +124,15 @@ interface State {
   setDueOrder: (order: DueOrder) => Promise<void>;
   setRunLimit: (limit: number) => Promise<void>;
   setRunExpiry: (minutes: number) => Promise<void>;
+  /** Forgets the scheduled agent, which goes on until its schedule is deleted in Claude. */
+  forgetAgent: () => Promise<void>;
   /** Marks what came out of a run as looked at, which closes it, or not. */
   setRunReviewed: (id: string, reviewed: boolean) => Promise<void>;
   /** Marks what came out of a run as useful, or not. */
   setRunUseful: (id: string, useful: boolean) => Promise<void>;
   /** Puts the due tasks in this order, which makes it your own. */
   arrangeDue: (ids: string[]) => Promise<void>;
-  /** Reads the runs again, after an agent started or handed in one. */
+  /** Reads the runs and the scheduled agent again, after an agent changed them. */
   refreshRuns: () => Promise<void>;
   /** Makes an action item of what an agent suggested. */
   addSuggestion: (suggestion: Suggestion) => Promise<void>;
@@ -146,7 +150,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -306,6 +310,7 @@ export const useStore = create<State>((set, get) => {
   showResolved: false,
   logOpen: false,
   shortcutsOpen: false,
+  connectOpen: false,
   editing: null,
   promptOf: null,
   history: null,
@@ -585,6 +590,15 @@ export const useStore = create<State>((set, get) => {
       set({ settings: before, saveError: `Couldn't change when runs expire: ${e}` });
     }
   },
+  forgetAgent: async () => {
+    const { agent } = get().settings;
+    set((s) => ({ settings: { ...s.settings, agent: null } }));
+    try {
+      await api.forgetAgent();
+    } catch (e) {
+      set((s) => ({ settings: { ...s.settings, agent }, saveError: `Couldn't disconnect the agent: ${e}` }));
+    }
+  },
   setRunReviewed: async (id, reviewed) => {
     const change = (reviewedAt: number | null) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, reviewedAt } : r)) }));
     const before = get().runs.find((r) => r.id === id)?.reviewedAt ?? null;
@@ -622,8 +636,8 @@ export const useStore = create<State>((set, get) => {
   },
   refreshRuns: async () => {
     try {
-      const { runs } = await api.loadBoard();
-      set({ runs });
+      const { runs, settings } = await api.loadBoard();
+      set((s) => ({ runs, settings: { ...s.settings, agent: settings.agent } }));
     } catch {
       // The next change tries again.
     }

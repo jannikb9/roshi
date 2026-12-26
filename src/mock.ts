@@ -450,7 +450,7 @@ export const items: Item[] = seeds.map(({ ago, state, unread, ...seed }) => ({
   thread: [],
 }));
 
-export const settings: Settings = { runLimit: 5, runExpiryMinutes: 240 };
+export const settings: Settings = { runLimit: 5, runExpiryMinutes: 240, agent: null };
 let dueOrder: DueOrder = "smart";
 /** The due tasks as you arranged them. Those it doesn't have come after. */
 let arranged: string[] = [];

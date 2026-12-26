@@ -192,6 +192,15 @@ export interface Settings {
   runLimit: number;
   /** After how long a run in progress expires, and its task is due again. */
   runExpiryMinutes: number;
+  /** The agent that's scheduled to do tasks by itself, or `null` for none. Nothing until it's read. */
+  agent?: ScheduledAgent | null;
+}
+
+/** An agent's schedule, as it said it set it up. The schedule itself is Claude's, and Roshi can't read it. */
+export interface ScheduledAgent {
+  /** How often it does a task, in words: "every hour". */
+  pace: string;
+  connectedAt: number;
 }
 
 export interface Due {

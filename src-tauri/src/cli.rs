@@ -1,4 +1,5 @@
-//! `roshi task next` and `roshi task done`: how agents get tasks and hand in what came out. It's the
+//! `roshi task next` and `roshi task done`: how agents get tasks and hand in what came out, and
+//! `roshi agent connected`: how one says that it does so on a schedule. It's the
 //! app's own program, run with words after it, and it works on the same data whether the app is open
 //! or not.
 
@@ -21,24 +22,29 @@ const USAGE: &str = "Roshi keeps a list of due tasks. An agent asks for the one 
       Completes the run. The result is Markdown, from a file or with - from standard input.
       Each artifact is an HTML page that came out of it, by its file name.
       Suggested action items are a JSON list of {\"title\", \"description\", \"priority\"}: the
-      description is Markdown, the priority urgent, high, medium, low or none.";
+      description is Markdown, the priority urgent, high, medium, low or none.
+
+  roshi agent connected --pace <how often>
+      Tells Roshi that you're scheduled to do its tasks, and how often, as in \"every hour\". Say it
+      again when that changes.";
 
 /// What the app does with these words: `None` when they're not a command, and it should open.
 pub fn run(args: &[String]) -> Option<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match words.as_slice() {
         // Asking for help after a command, as with most tools, shows it instead of running the command.
-        ["help" | "--help" | "-h"] | ["task", "help"] => {
+        ["help" | "--help" | "-h"] | ["task" | "agent", "help"] => {
             println!("{USAGE}");
             return Some(0);
         }
-        ["task", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
+        ["task" | "agent", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
             println!("{USAGE}");
             return Some(0);
         }
         ["task", "next", rest @ ..] => next(rest),
         ["task", "done", rest @ ..] => finish(rest),
-        ["task", ..] => {
+        ["agent", "connected", rest @ ..] => connected(rest),
+        ["task" | "agent", ..] => {
             eprintln!("{USAGE}");
             return Some(2);
         }
@@ -226,6 +232,18 @@ fn finish(words: &[&str]) -> Result<()> {
         done += " It had expired, so its task may have been handed out again meanwhile.";
     }
     println!("{done}");
+    Ok(())
+}
+
+fn connected(words: &[&str]) -> Result<()> {
+    let options = options(words, &[])?;
+    options.only(&["--pace"])?;
+    if let Some(word) = options.rest.first() {
+        return Err(format!("roshi agent connected takes no {word}. Put the pace in quotes, as in --pace \"every hour\"."));
+    }
+    let pace = options.one("--pace")?.ok_or("Say how often you do a task, as in --pace \"every hour\".")?;
+    let agent = Store::open()?.connect_agent(pace)?;
+    println!("Roshi knows that you do a task {}.", agent.pace);
     Ok(())
 }
 

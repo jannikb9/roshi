@@ -60,6 +60,17 @@ pub struct Settings {
     pub run_limit: i64,
     /// After how long a run in progress expires.
     pub run_expiry_minutes: i64,
+    /// The agent that's scheduled to do tasks by itself, unless there's none.
+    pub agent: Option<Agent>,
+}
+
+/// An agent's schedule, as it said it set it up. The schedule itself is Claude's, and Roshi can't read it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    /// How often it does a task, in words: "every hour".
+    pub pace: String,
+    pub connected_at: i64,
 }
 
 /// What an agent that asks for a task gets.
@@ -74,6 +85,7 @@ pub enum Next {
 
 const ORDER: &str = "due_order";
 const RUN_LIMIT: (&str, i64) = ("run_limit", 5);
+const AGENT: &str = "agent";
 const RUN_EXPIRY: (&str, i64) = ("run_expiry_minutes", 4 * 60);
 pub const RUN_LIMITS: std::ops::RangeInclusive<i64> = 1..=100;
 /// From ten minutes to a week.
@@ -156,6 +168,7 @@ impl Store {
         Ok(Settings {
             run_limit: self.setting(RUN_LIMIT.0)?.unwrap_or(RUN_LIMIT.1),
             run_expiry_minutes: self.setting(RUN_EXPIRY.0)?.unwrap_or(RUN_EXPIRY.1),
+            agent: self.setting(AGENT)?,
         })
     }
 
@@ -171,6 +184,18 @@ impl Store {
             return Err("A run can expire after ten minutes at the soonest, and a week at the latest".into());
         }
         self.set_setting(RUN_EXPIRY.0, &minutes)
+    }
+
+    /// Keeps that an agent is scheduled, and how often. One that says so again changed its pace.
+    pub fn connect_agent(&self, pace: &str) -> Result<Agent> {
+        let agent = Agent { pace: required(pace, "The pace")?, connected_at: now_ms() };
+        self.set_setting(AGENT, &agent)?;
+        Ok(agent)
+    }
+
+    pub fn forget_agent(&self) -> Result<()> {
+        sql(self.conn.execute("DELETE FROM settings WHERE key = ?1", [AGENT]))?;
+        Ok(())
     }
 
     /// The due tasks, the next one first.
@@ -307,6 +332,11 @@ pub async fn set_run_expiry(minutes: i64) -> Result<Due> {
         s.due()
     })
     .await
+}
+
+#[tauri::command]
+pub async fn forget_agent() -> Result<()> {
+    with_store(|s| s.forget_agent()).await
 }
 
 #[cfg(test)]
@@ -459,11 +489,24 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_says_how_often_it_runs() {
+        let (dir, store) = fixture("agent");
+        assert_eq!(store.settings().unwrap().agent, None);
+        assert!(store.connect_agent(" ").is_err());
+        store.connect_agent("every hour").unwrap();
+        store.connect_agent("once a day").unwrap();
+        assert_eq!(store.settings().unwrap().agent.unwrap().pace, "once a day");
+        store.forget_agent().unwrap();
+        assert_eq!(store.settings().unwrap().agent, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn only_so_many_runs_are_open_and_runs_expire() {
         let (dir, store) = fixture("limit");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
         let tasks: Vec<i64> = (0..4).map(|i| store.save_task(None, space, None, &format!("T{i}"), "", "Do it").unwrap().id).collect();
-        assert_eq!(store.settings().unwrap(), Settings { run_limit: 5, run_expiry_minutes: 240 });
+        assert_eq!(store.settings().unwrap(), Settings { run_limit: 5, run_expiry_minutes: 240, agent: None });
         store.set_run_limit(2).unwrap();
         let due = store.due().unwrap();
         assert_eq!((due.slots, due.open, due.tasks.len()), (2, 0, 4));
@@ -493,7 +536,7 @@ mod tests {
 
         assert!(store.set_run_limit(0).is_err());
         assert!(store.set_run_expiry(5).is_err());
-        assert_eq!(store.board().unwrap().settings, Settings { run_limit: 2, run_expiry_minutes: 60 });
+        assert_eq!(store.board().unwrap().settings, Settings { run_limit: 2, run_expiry_minutes: 60, agent: None });
         assert_eq!(tasks.len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }

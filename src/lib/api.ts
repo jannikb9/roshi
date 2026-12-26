@@ -165,6 +165,9 @@ export const api = {
     return mock.due(sample);
   },
 
+  /** Only here: its schedule goes on in Claude. */
+  forgetAgent: async (): Promise<void> => (isTauri ? invoke("forget_agent") : undefined),
+
   /** The sample's order needs what's on the board, which the app reads itself. */
   dueTasks: async (sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => (isTauri ? toDue(await invoke("due_tasks")) : mock.due(sample)),
 

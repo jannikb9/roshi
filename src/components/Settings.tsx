@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { cn, plural } from "../lib/utils";
 import { useStore } from "../store";
 import type { SettingsSection } from "../types";
+import { ConnectAgentButton } from "./ConnectAgent";
 import { SaveError, Sheet } from "./Dialogs";
 import { KeychainNotice } from "./KeychainNotice";
 import { expiryText } from "./RunHistory";
@@ -56,7 +57,8 @@ function General() {
   return (
     <section>
       <h3 className={heading}>Agents</h3>
-      <label className="mt-3 flex items-center gap-1.5 text-[13px] text-fg-muted">
+      <ScheduledAgent />
+      <label className="mt-5 flex items-center gap-1.5 text-[13px] text-fg-muted">
         At most
         <NumberField label="Open runs at most" value={settings.runLimit} min={1} max={100} step={1} onSave={(n) => void setRunLimit(n)} />
         open runs
@@ -69,6 +71,35 @@ function General() {
       </label>
       <p className={note}>A run that isn't handed in within {expiryText(settings.runExpiryMinutes)} is given up on, and its task is due again. The agent can still hand it in.</p>
     </section>
+  );
+}
+
+/** The agent that does tasks by itself, and how often, or the way to connect one. */
+function ScheduledAgent() {
+  const agent = useStore((s) => s.settings.agent);
+  const set = useStore((s) => s.set);
+  const forget = useStore((s) => s.forgetAgent);
+  if (!agent)
+    return (
+      <div className="mt-3 flex items-center gap-3">
+        <span className="text-[13px] text-fg-muted">No agent does tasks by itself</span>
+        <ConnectAgentButton className="ml-auto" />
+      </div>
+    );
+  return (
+    <>
+      <div className="mt-3 flex items-center gap-2">
+        <span className="mr-auto flex items-center gap-1.5 text-[13px] text-fg-muted">
+          <span className="size-1.5 rounded-full bg-add" />
+          An agent does a task {agent.pace}
+        </span>
+        <Button variant="outline" onClick={() => set({ connectOpen: true })}>
+          Change
+        </Button>
+        <Button onClick={() => void forget()}>Disconnect</Button>
+      </div>
+      <p className={note}>To stop it, delete the scheduled task “roshi-next-task” in Claude, then disconnect it here. Disconnecting alone doesn't stop it.</p>
+    </>
   );
 }
 

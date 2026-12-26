@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ActionItems } from "./components/ActionItems";
 import { AgentLog } from "./components/AgentLog";
 import { Board } from "./components/Board";
+import { ConnectAgentDialog } from "./components/ConnectAgent";
 import { AgentPromptDialog, ShortcutsDialog } from "./components/Dialogs";
 import { DueTasks } from "./components/DueTasks";
 import { Inspector } from "./components/Inspector";
@@ -49,6 +50,7 @@ export default function App() {
       </div>
       <ShortcutsDialog />
       <AgentPromptDialog />
+      <ConnectAgentDialog />
       <RunHistory />
       <Settings />
     </TooltipPrimitive.Provider>
@@ -100,7 +102,7 @@ function useAgentChanges() {
 function openSettings() {
   const s = useStore.getState();
   if (s.promptOf) return;
-  s.set({ settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, history: null });
+  s.set({ settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: false, history: null });
 }
 
 /** Single keys, as in Piccolo: none while typing or with a dialog open, and none that something open has taken. */
@@ -113,7 +115,7 @@ function useShortcuts() {
         e.preventDefault();
         return openSettings();
       }
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.promptOf || s.history || s.settingsOf) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.connectOpen || s.promptOf || s.history || s.settingsOf) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;
