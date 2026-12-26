@@ -100,7 +100,6 @@ function TaskText({ task }: { task: Task }) {
   const open = runs.find((r) => ["running", "review"].includes(runState(r, expiry)));
   const due = useStore((s) => (s.due && !("error" in s.due) ? s.due : null));
   const place = due ? due.tasks.findIndex((t) => t.taskId === task.id) : -1;
-  const slots = due?.slots ?? 0;
   const actionItems = useStore((s) => s.actionItems);
   const todo = actionItems.filter((item) => !item.doneAt && runs.some((r) => r.suggestions.some((one) => one.id === item.suggestionId)));
   return (
@@ -113,7 +112,7 @@ function TaskText({ task }: { task: Task }) {
             <Markdown text={task.notes} className={cn(notes, "line-clamp-3")} />
           </span>
         )}
-        <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+        <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 empty:hidden">
           {open ? (
             <span data-due className={cn(marker, "text-accent")}>
               <RunIcon run={open} /> {stateLabel[runState(open, expiry)]}
@@ -123,9 +122,10 @@ function TaskText({ task }: { task: Task }) {
               <Bot className="size-3.5" /> No agent prompt
             </span>
           ) : (
-            place >= 0 && (
-              <span data-due className={cn(marker, place < slots ? "text-fg" : "text-fg-subtle")}>
-                <Clock className="size-3.5" /> {place < slots ? "Due now" : `Number ${place + 1} in line`}
+            due &&
+            place >= due.slots && (
+              <span data-due className={cn(marker, "text-fg-subtle")}>
+                <Clock className="size-3.5" /> Number {place + 1} in line
               </span>
             )
           )}
