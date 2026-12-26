@@ -15,6 +15,7 @@ export function useDrag<Place>(on: { at: (x: number, y: number) => Place | null;
   useEffect(() => void (latest.current = on));
   const press = useRef<{ x: number; y: number; left: number; top: number; width: number; scale: number } | null>(null);
   const dragged = useRef(false);
+  const pressed = useRef<Element | null>(null);
   /** Where the copy under the pointer is, while there is one. */
   const [ghost, setGhost] = useState<CSSProperties | null>(null);
   const dragging = ghost !== null;
@@ -39,6 +40,7 @@ export function useDrag<Place>(on: { at: (x: number, y: number) => Place | null;
   const handlers = {
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
       dragged.current = false;
+      pressed.current = e.target as Element;
       if (e.button !== 0) return;
       const el = e.currentTarget;
       const box = el.getBoundingClientRect();
@@ -64,7 +66,9 @@ export function useDrag<Place>(on: { at: (x: number, y: number) => Place | null;
   };
   /** Whether a click is only the end of a drag. One from the keyboard never is. */
   const endsDrag = (e: { detail: number }) => dragged.current && e.detail > 0;
-  return { ghost, handlers, endsDrag };
+  /** What in it was clicked. The click itself doesn't say: capturing the pointer makes it one on the whole. */
+  const clicked = (e: { detail: number; target: EventTarget }) => (e.detail > 0 && pressed.current) || (e.target as Element);
+  return { ghost, handlers, endsDrag, clicked };
 }
 
 /** The copy under the pointer, at the board's zoom. */

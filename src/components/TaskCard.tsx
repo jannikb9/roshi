@@ -61,7 +61,7 @@ export function TaskCard({ task }: { task: Task }) {
   const showDue = useStore((s) => s.showDue);
   const showActions = useStore((s) => s.showActions);
   const update = useStore((s) => s.updateTask);
-  const { ghost, handlers, endsDrag } = useDrag<Place>({
+  const { ghost, handlers, endsDrag, clicked } = useDrag<Place>({
     at: (x, y) => placeAt(x, y, task),
     show: (dropAt, dragging) => set({ dragging, dropAt }),
     drop: (to) => void update(task.id, to),
@@ -70,8 +70,10 @@ export function TaskCard({ task }: { task: Task }) {
 
   const open = (e: MouseEvent<HTMLElement>) => {
     if (endsDrag(e)) return;
-    const on = e.target as HTMLElement;
+    const on = clicked(e);
     if (on.closest("[data-prompt]")) return set({ promptOf: task.id });
+    const run = on.closest<HTMLElement>("[data-run]")?.dataset.run;
+    if (run) return showDue({ runId: run });
     if (on.closest("[data-due]")) return showDue({ taskId: task.id });
     const todo = on.closest<HTMLElement>("[data-todo]")?.dataset.todo;
     if (todo) return showActions(todo);
@@ -114,7 +116,7 @@ function TaskText({ task }: { task: Task }) {
         )}
         <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 empty:hidden">
           {open ? (
-            <span data-due className={cn(marker, "text-accent")}>
+            <span data-run={open.id} className={cn(marker, "text-accent")}>
               <RunIcon run={open} /> {stateLabel[runState(open, expiry)]}
             </span>
           ) : !task.agentPrompt ? (
