@@ -261,7 +261,7 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
           ) : run.completedAt === null ? (
             <span className="text-fg-subtle">The result is here once the run is completed.</span>
           ) : (
-            <Markdown text={run.result} className={column} />
+            <Markdown links text={run.result} className={column} />
           )}
           {run.suggestions.length > 0 && (
             <section data-part="suggestions" className={cn("mt-6", column)}>
@@ -274,7 +274,7 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
           {run.memory && (
             <section data-part="memory" className={cn("mt-6", column)}>
               <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Memory for the next run</h3>
-              <Markdown text={run.memory} className="rounded-lg border border-border-subtle bg-bg px-3 py-2.5 text-[12px] leading-[18px]" />
+              <Markdown links text={run.memory} className="rounded-lg border border-border-subtle bg-bg px-3 py-2.5 text-[12px] leading-[18px]" />
             </section>
           )}
         </div>
@@ -300,7 +300,7 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
       <div className="min-w-0 flex-1">
         <PriorityTag priority={suggestion.priority} />
         <div className="mt-1.5 font-medium break-words text-fg">{suggestion.title}</div>
-        {suggestion.description && <Markdown text={suggestion.description} className="mt-1 text-[12px] leading-[18px] text-fg-subtle" />}
+        {suggestion.description && <Markdown links text={suggestion.description} className="mt-1 text-[12px] leading-[18px] text-fg-subtle" />}
       </div>
       {item ? (
         <Button onClick={() => show(item.id)}>

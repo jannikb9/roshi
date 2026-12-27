@@ -3,6 +3,7 @@ mod board;
 mod cli;
 mod due;
 mod linear;
+mod link;
 mod menu;
 mod revision;
 mod webview;
@@ -79,6 +80,7 @@ pub fn run() {
             linear::linear_disconnect,
             linear::create_ticket,
             linear::open_ticket,
+            link::open_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

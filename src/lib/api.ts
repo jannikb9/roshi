@@ -190,6 +190,12 @@ export const api = {
 
   openTicket: async (id: string): Promise<void> => (isTauri ? invoke("open_ticket", { id: num(id) }) : undefined),
 
+  /** In the browser, or in the app that takes it. */
+  openLink: async (url: string): Promise<void> => {
+    if (isTauri) await invoke("open_link", { url });
+    else window.open(url, "_blank", "noopener");
+  },
+
   /** Marks what came out of a run as looked at, or not. */
   setRunReviewed: async (id: string, reviewed: boolean): Promise<void> => {
     if (isTauri) await invoke("set_run_reviewed", { id: num(id), reviewed });

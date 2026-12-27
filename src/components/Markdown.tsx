@@ -1,7 +1,9 @@
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import { api } from "../lib/api";
 import { cn } from "../lib/utils";
+import { useStore } from "../store";
 import { CheckBox } from "./ui";
 
 const elements = ["p", "br", "strong", "em", "code", "pre", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "a", "hr", "del", "input", "img", "table", "thead", "tbody", "tr", "th", "td"];
@@ -55,7 +57,7 @@ const components: Components = {
   pre: ({ children }) => (
     <pre className="rounded-md border border-border-subtle bg-bg-inset px-2.5 py-2 font-mono leading-[1.5] whitespace-pre-wrap [&>code]:bg-transparent [&>code]:p-0">{children}</pre>
   ),
-  // Following a link would replace the app in its own window, so it only says where it leads.
+  // Only says where it leads: most text is in something that a click opens or edits.
   a: ({ children, href }) => (
     <span title={href} className="underline decoration-border-strong underline-offset-2">
       {children}
@@ -63,14 +65,43 @@ const components: Components = {
   ),
 };
 
+const open = (url: string) => api.openLink(url).catch((e) => useStore.getState().set({ saveError: `The link didn't open: ${e}` }));
+
+const withLinks: Components = {
+  ...components,
+  // Not an anchor: following one, as its context menu can too, would replace the app in its own window.
+  a: ({ children, href }) =>
+    /^(https?|mailto):/i.test(href ?? "") ? (
+      <span
+        role="link"
+        tabIndex={0}
+        title={href}
+        onClick={() => {
+          // Selecting its text ends in a click too.
+          if (window.getSelection()?.isCollapsed ?? true) void open(href!);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          void open(href!);
+        }}
+        className="cursor-pointer rounded-xs underline decoration-border-strong underline-offset-2 hover:text-fg hover:decoration-current"
+      >
+        {children}
+      </span>
+    ) : (
+      <span title={href}>{children}</span>
+    ),
+};
+
 // A single tilde is how agents write "about": ~5 min.
 const plugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkBreaks];
 
-/** A text's Markdown as GitHub has it, with line breaks kept as they were typed. */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+/** A text's Markdown as GitHub has it, with line breaks kept as they were typed. With `links`, a click on one opens it: not for text that's in a button. */
+export function Markdown({ text, links, className }: { text: string; links?: boolean; className?: string }) {
   return (
     <div className={cn("space-y-2 break-words", className)}>
-      <ReactMarkdown remarkPlugins={plugins} allowedElements={elements} unwrapDisallowed components={components}>
+      <ReactMarkdown remarkPlugins={plugins} allowedElements={elements} unwrapDisallowed components={links ? withLinks : components}>
         {text}
       </ReactMarkdown>
     </div>

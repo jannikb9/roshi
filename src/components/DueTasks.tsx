@@ -436,7 +436,7 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
           <>
             <h3 className={cn(title, "mt-6 mb-0.5")}>Memory</h3>
             <p className="mb-1.5 text-[12px] text-fg-subtle">What earlier runs left for the next one.</p>
-            <Markdown text={memory} className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 text-[13px] leading-5 text-fg-muted" />
+            <Markdown links text={memory} className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 text-[13px] leading-5 text-fg-muted" />
           </>
         )}
         <h3 className={cn(title, "mt-6 mb-1")}>Runs</h3>
