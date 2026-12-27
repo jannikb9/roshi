@@ -154,7 +154,12 @@ function useShortcuts() {
         v: () => s.set({ showResolved: !s.showResolved }),
         l: () => hasAgents && s.set({ logOpen: !s.logOpen }),
       };
-      const list: typeof board = { j: () => stepRow(1), k: () => stepRow(-1) };
+      const list: typeof board = {
+        j: () => stepRow(1),
+        k: () => stepRow(-1),
+        // The queue takes it back if what's open isn't a report.
+        f: () => s.view === "due" && s.set({ reading: !s.reading }),
+      };
       const actions: typeof board = {
         ...(s.view === "board" ? board : list),
         "]": () => s.stepSpace(1),

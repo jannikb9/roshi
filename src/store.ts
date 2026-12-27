@@ -81,6 +81,8 @@ interface State {
   due: Due | { error: string } | null;
   /** The run or the task that's open among the due tasks, or with `null` the first. */
   dueAt: DueAt | null;
+  /** Whether the report that's open in the queue has the whole width, with the queue out of the way. */
+  reading: boolean;
   /** Set while Settings is open, at that part. */
   settingsOf: SettingsSection | null;
   /** Set while the board is being saved as a revision, or while those saved are listed. */
@@ -184,7 +186,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -345,7 +347,7 @@ export const useStore = create<State>((set, get) => {
     const board = await inTurn(work);
     // The sample's problems and findings aren't part of the board: they come with the groups they're in.
     const items = hasAgents ? mock.items.filter((i) => board.areas.some((a) => a.id === i.areaId)) : [];
-    set({ ...board, items, loadError: null, saveError: null, editing: null, promptOf: null, history: null, dueAt: null, actionAt: null });
+    set({ ...board, items, loadError: null, saveError: null, editing: null, promptOf: null, history: null, dueAt: null, reading: false, actionAt: null });
     get().focusBoard();
   };
 
@@ -374,6 +376,7 @@ export const useStore = create<State>((set, get) => {
           promptOf: null,
           history: null,
           dueAt: null,
+          reading: false,
           actionAt: null,
           dragging: false,
           dropAt: null,
@@ -426,6 +429,7 @@ export const useStore = create<State>((set, get) => {
   promptOf: null,
   history: null,
   dueAt: null,
+  reading: false,
   actionAt: null,
   settings: { runLimit: 5, runExpiryMinutes: 240 },
   due: null,
@@ -557,7 +561,7 @@ export const useStore = create<State>((set, get) => {
     const taskId = at && ("taskId" in at ? at.taskId : s.runs.find((r) => r.id === at.runId)?.taskId);
     const inFocus = focusedSpace(s);
     if (taskId && inFocus && s.tasks.find((t) => t.id === taskId)?.spaceId !== inFocus) s.focusBoard();
-    set({ view: "due", handWritten: false, history: null, ...(at && { dueAt: at }) });
+    set({ view: "due", handWritten: false, history: null, reading: false, ...(at && { dueAt: at }) });
   },
   showActions: (id) => {
     const s = get();
@@ -587,6 +591,7 @@ export const useStore = create<State>((set, get) => {
   },
   stepOut: () => {
     const s = get();
+    if (s.view === "due" && s.reading) return set({ reading: false });
     if (s.focus.type === "item") {
       const space = focusedSpace(s);
       if (space) return s.focusSpace(space);

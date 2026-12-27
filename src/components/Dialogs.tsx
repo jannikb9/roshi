@@ -55,6 +55,7 @@ const move: [string[], string][] = [
   [["0"], "All problem spaces"],
   [["Esc"], "Step out"],
   [["H"], "Run history"],
+  [["F"], "Report in full width, in the queue"],
   [["⌘", "S"], "Save the board"],
   [["⇧", "⌘", "S"], "Revisions"],
   [["⌘", ","], "Settings"],

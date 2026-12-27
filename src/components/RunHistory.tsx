@@ -105,8 +105,10 @@ function RunRow({ run, task, selected, onClick }: { run: Run; task: Task; select
   );
 }
 
-/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. A `footer` takes the place of the button that marks it as reviewed. */
-export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?: ReactNode }) {
+/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. A `footer` takes the place of the button that marks it as reviewed. `wide` is for when it has the whole width, and `tools` go after its buttons. */
+export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: Task; footer?: ReactNode; wide?: boolean; tools?: ReactNode }) {
+  // Lines that go on across the whole window are hard to read, so text stops before that. Pages don't.
+  const column = cn("transition-[max-width] duration-300 ease-out motion-reduce:transition-none", wide ? "max-w-[110ch]" : "max-w-[70ch]");
   const [artifact, setArtifact] = useState<string | null>(null);
   const state = useRunState(run);
   const expiry = useStore((s) => s.settings.runExpiryMinutes);
@@ -133,6 +135,7 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
               Not reviewed yet
             </Button>
           )}
+          {tools}
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[12px] text-fg-subtle">
           <RunIcon run={run} />
@@ -170,10 +173,10 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
           ) : run.completedAt === null ? (
             <span className="text-fg-subtle">The result is here once the run is completed.</span>
           ) : (
-            <Markdown text={run.result} className="max-w-[70ch]" />
+            <Markdown text={run.result} className={column} />
           )}
           {run.suggestions.length > 0 && (
-            <section className="mt-6 max-w-[70ch]">
+            <section className={cn("mt-6", column)}>
               <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Suggested tasks</h3>
               {run.suggestions.map((suggestion) => (
                 <SuggestionRow key={suggestion.id} suggestion={suggestion} />
@@ -181,7 +184,7 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
             </section>
           )}
           {run.memory && (
-            <section className="mt-6 max-w-[70ch]">
+            <section className={cn("mt-6", column)}>
               <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Memory for the next run</h3>
               <Markdown text={run.memory} className="rounded-lg border border-border-subtle bg-bg px-3 py-2.5 text-[12px] leading-[18px]" />
             </section>

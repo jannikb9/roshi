@@ -1,4 +1,4 @@
-import { Bot, Check, Compass, GripVertical, History, Play, Scan } from "lucide-react";
+import { Bot, Check, Compass, GripVertical, History, Maximize2, Minimize2, Play, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { runPrompt } from "../lib/agent";
 import { cn, plural, runState, timeAgo } from "../lib/utils";
@@ -9,7 +9,7 @@ import { SaveError } from "./Dialogs";
 import { Markdown, firstLine } from "./Markdown";
 import { expiryText, RunDetail, RunIcon, UsefulMark } from "./RunHistory";
 import { Ghost, useDrag } from "./useDrag";
-import { Button, Tooltip } from "./ui";
+import { Button, IconButton, Tooltip } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
 
 const orders: [DueOrder, string, string][] = [
@@ -71,6 +71,14 @@ export function DueTasks() {
   const shownRun = chosenRun ?? (chosenTask ? undefined : openRuns[0]);
   const shownTask = shownRun ? undefined : (chosenTask ?? queue[0]);
 
+  const report = shownRun !== undefined && shownRun.run.completedAt !== null;
+  const reading = useStore((s) => s.reading);
+  const wide = reading && report;
+  // Once there's no report left to read, the queue is back for good and not just until the next one.
+  useEffect(() => {
+    if (reading && !report) set({ reading: false });
+  }, [reading, report, set]);
+
   /** Where among those listed a drop at this point puts a task: before the row it's in the upper half of. */
   const placeAt = (from: number, x: number, y: number) => {
     const box = list.current?.getBoundingClientRect();
@@ -97,106 +105,123 @@ export function DueTasks() {
         </Button>
         <ConnectAgentButton />
       </ViewHeader>
-      <div className="relative flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-3 pb-8">
-          {toReview.length > 0 && (
-            <section className="mb-4">
-              <h2 className={listTitle}>To review</h2>
-              {toReview.map(({ run, task }) => (
-                <RunRow key={run.id} run={run} task={task} selected={run === shownRun?.run}>
-                  <span className="block">done {ago(run.completedAt!)}</span>
-                  {run.suggestions.length > 0 && <span className="mt-0.5 block">{plural(run.suggestions.length, "suggestion")}</span>}
-                </RunRow>
-              ))}
-            </section>
-          )}
-          {running.length > 0 && (
-            <section className="mb-4">
-              <h2 className={listTitle}>In progress</h2>
-              {running.map(({ run, task }) => (
-                <RunRow key={run.id} run={run} task={task} selected={run === shownRun?.run}>
-                  started {ago(run.startedAt)}
-                </RunRow>
-              ))}
-            </section>
-          )}
+      <div className="@container relative flex min-h-0 flex-1">
+        {/* It slides out to the left as wide as it was, so that nothing in it wraps anew, and stays there: J and K still go through it. */}
+        <div inert={wide} className={cn("flex shrink-0 justify-end overflow-clip transition-[width] duration-300 ease-out motion-reduce:transition-none", wide ? "w-0" : "w-1/2")}>
+          <div className="w-[50cqw] shrink-0 overflow-y-auto border-r border-border-subtle px-3 pt-3 pb-8">
+            {toReview.length > 0 && (
+              <section className="mb-4">
+                <h2 className={listTitle}>To review</h2>
+                {toReview.map(({ run, task }) => (
+                  <RunRow key={run.id} run={run} task={task} selected={run === shownRun?.run}>
+                    <span className="block">done {ago(run.completedAt!)}</span>
+                    {run.suggestions.length > 0 && <span className="mt-0.5 block">{plural(run.suggestions.length, "suggestion")}</span>}
+                  </RunRow>
+                ))}
+              </section>
+            )}
+            {running.length > 0 && (
+              <section className="mb-4">
+                <h2 className={listTitle}>In progress</h2>
+                {running.map(({ run, task }) => (
+                  <RunRow key={run.id} run={run} task={task} selected={run === shownRun?.run}>
+                    started {ago(run.startedAt)}
+                  </RunRow>
+                ))}
+              </section>
+            )}
 
-          <section>
-            <div className="flex items-center gap-2 pr-2.5">
-              <h2 className={cn(listTitle, "flex-1")}>Up next</h2>
+            <section>
+              <div className="flex items-center gap-2 pr-2.5">
+                <h2 className={cn(listTitle, "flex-1")}>Up next</h2>
+                {order && (
+                  <label className="flex items-center gap-2 text-[12px] text-fg-subtle">
+                    Order
+                    <select value={order} onChange={(e) => void setOrder(e.target.value as DueOrder)} className="h-7 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted">
+                      {orders.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
               {order && (
-                <label className="flex items-center gap-2 text-[12px] text-fg-subtle">
-                  Order
-                  <select value={order} onChange={(e) => void setOrder(e.target.value as DueOrder)} className="h-7 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted">
-                    {orders.map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <p className="max-w-[70ch] px-2.5 pb-2 text-[12px] leading-[18px] text-fg-subtle">
+                  {orders.find(([value]) => value === order)![2]}
+                  {order !== "manual" && " Drag a routine to put them in your own order."}
+                </p>
               )}
-            </div>
-            {order && (
-              <p className="max-w-[70ch] px-2.5 pb-2 text-[12px] leading-[18px] text-fg-subtle">
-                {orders.find(([value]) => value === order)![2]}
-                {order !== "manual" && " Drag a routine to put them in your own order."}
-              </p>
-            )}
-            {!due ? (
-              <p className="p-2.5 text-[13px] text-fg-subtle">Reading the queue…</p>
-            ) : "error" in due ? (
-              <p role="alert" className="p-2.5 text-[13px] break-words text-del">
-                {due.error}
-              </p>
-            ) : queue.length ? (
-              <ol ref={list} aria-label="Routines with an agent prompt">
-                {queue.map(({ due: one, index, task }, i) => {
-                  const waiting = index >= slots;
-                  return (
-                    <li key={task.id} className="relative">
-                      {waiting && (i === 0 || queue[i - 1].index < slots) && (
-                        <div className="mx-2.5 my-2 flex items-center gap-2.5 text-[12px] text-fg-subtle">
-                          {toReview.length ? "Waiting until you review" : "Waiting for open runs"}
-                          <span className="h-px flex-1 bg-border" />
-                        </div>
-                      )}
-                      <DueRow
-                        due={one}
-                        task={task}
-                        place={index + 1}
-                        waiting={waiting}
-                        selected={task === shownTask?.task}
-                        at={(x, y) => placeAt(i, x, y)}
-                        show={setDropAt}
-                        drop={(to) => move(task.id, to)}
-                        dropBefore={dropAt === i}
-                        dropAfter={dropAt === queue.length && i === queue.length - 1}
-                      />
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has an agent prompt and no open run.</p>
-            )}
-          </section>
+              {!due ? (
+                <p className="p-2.5 text-[13px] text-fg-subtle">Reading the queue…</p>
+              ) : "error" in due ? (
+                <p role="alert" className="p-2.5 text-[13px] break-words text-del">
+                  {due.error}
+                </p>
+              ) : queue.length ? (
+                <ol ref={list} aria-label="Routines with an agent prompt">
+                  {queue.map(({ due: one, index, task }, i) => {
+                    const waiting = index >= slots;
+                    return (
+                      <li key={task.id} className="relative">
+                        {waiting && (i === 0 || queue[i - 1].index < slots) && (
+                          <div className="mx-2.5 my-2 flex items-center gap-2.5 text-[12px] text-fg-subtle">
+                            {toReview.length ? "Waiting until you review" : "Waiting for open runs"}
+                            <span className="h-px flex-1 bg-border" />
+                          </div>
+                        )}
+                        <DueRow
+                          due={one}
+                          task={task}
+                          place={index + 1}
+                          waiting={waiting}
+                          selected={task === shownTask?.task}
+                          at={(x, y) => placeAt(i, x, y)}
+                          show={setDropAt}
+                          drop={(to) => move(task.id, to)}
+                          dropBefore={dropAt === i}
+                          dropAfter={dropAt === queue.length && i === queue.length - 1}
+                        />
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : (
+                <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has an agent prompt and no open run.</p>
+              )}
+            </section>
 
-          <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
-            {withoutPrompt > 0 && (
-              <p className="mb-1.5">
-                {plural(withoutPrompt, "routine")} without an agent prompt {withoutPrompt === 1 ? "is" : "are"} never in the queue.
+            <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
+              {withoutPrompt > 0 && (
+                <p className="mb-1.5">
+                  {plural(withoutPrompt, "routine")} without an agent prompt {withoutPrompt === 1 ? "is" : "are"} never in the queue.
+                </p>
+              )}
+              <p>
+                Agents ask with <code className="font-mono text-fg-muted">roshi routine next{workspace !== "1" && ` --workspace ${workspace}`} --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi routine done &lt;run&gt;</code>.{" "}
+                <code className="font-mono text-fg-muted">roshi help</code> says more.
               </p>
-            )}
-            <p>
-              Agents ask with <code className="font-mono text-fg-muted">roshi routine next{workspace !== "1" && ` --workspace ${workspace}`} --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi routine done &lt;run&gt;</code>.{" "}
-              <code className="font-mono text-fg-muted">roshi help</code> says more.
-            </p>
+            </div>
           </div>
         </div>
 
-        <section aria-label="Details" className="flex min-w-0 flex-1 flex-col border-l border-border-subtle">
-          {shownRun && <RunDetail key={shownRun.run.id} {...shownRun} footer={toReview.includes(shownRun) ? <Review run={shownRun.run} /> : undefined} />}
+        <section aria-label="Details" className="flex min-w-0 flex-1 flex-col">
+          {shownRun && (
+            <RunDetail
+              key={shownRun.run.id}
+              {...shownRun}
+              footer={toReview.includes(shownRun) ? <Review run={shownRun.run} /> : undefined}
+              wide={wide}
+              tools={
+                report && (
+                  <IconButton label={wide ? "Show the queue" : "Full width"} shortcut="F" className="-mt-1 size-7 shrink-0" onClick={() => set({ reading: !wide })}>
+                    {wide ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                  </IconButton>
+                )
+              }
+            />
+          )}
           {shownTask && <TaskDetail key={shownTask.task.id} {...shownTask} slots={slots} doNext={() => void arrange([shownTask.task.id, ...all.map((t) => t.taskId).filter((id) => id !== shownTask.task.id)])} />}
         </section>
         <SaveError />
