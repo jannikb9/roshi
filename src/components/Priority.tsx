@@ -11,6 +11,9 @@ const priorities: [Priority, string][] = [
   [4, "Low"],
 ];
 
+/** Sorts the most urgent first. Without a priority comes after low, as in Linear. */
+export const byPriority = (a: { priority: Priority }, b: { priority: Priority }) => (a.priority || 5) - (b.priority || 5);
+
 /** As Linear draws them: a mark for urgent, else one to three bars, and dashes for none. */
 export function PriorityIcon({ priority, className }: { priority: Priority; className?: string }) {
   const label = priorities.find(([p]) => p === priority)![1];
@@ -28,6 +31,27 @@ export function PriorityIcon({ priority, className }: { priority: Priority; clas
         )
       )}
     </svg>
+  );
+}
+
+/** The more urgent, the more it stands out. */
+const tagLook: Record<Priority, string> = {
+  1: "bg-bad-soft text-del",
+  2: "bg-news-soft text-news",
+  3: "bg-bg-active text-fg",
+  4: "bg-bg-active text-fg-subtle",
+  0: "border border-border text-fg-subtle",
+};
+
+/** A priority in words, for where you decide by it. */
+export function PriorityTag({ priority }: { priority: Priority }) {
+  return (
+    <span className={cn("flex h-5 w-fit items-center gap-1.5 rounded-full px-2 text-[11.5px] font-semibold", tagLook[priority])}>
+      <span aria-hidden className="contents">
+        <PriorityIcon priority={priority} className="size-3 text-current!" />
+      </span>
+      {priorities.find(([p]) => p === priority)![1]}
+    </span>
   );
 }
 

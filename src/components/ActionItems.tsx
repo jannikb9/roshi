@@ -10,13 +10,10 @@ import { KeychainNotice } from "./KeychainNotice";
 import { Labels } from "./Labels";
 import { DeleteItem } from "./LookMenu";
 import { Markdown } from "./Markdown";
-import { PrioritySelect, PriorityIcon } from "./Priority";
+import { byPriority, PrioritySelect, PriorityIcon, PriorityTag } from "./Priority";
 import { RunIcon } from "./RunHistory";
 import { Button } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
-
-/** Without a priority comes after low, as in Linear. */
-const rank = (item: ActionItem) => item.priority || 5;
 
 /** What there is to do: what agents suggest in runs you haven't reviewed, then what isn't done, the most urgent first. */
 export function ActionItems() {
@@ -27,13 +24,13 @@ export function ActionItems() {
   const items = s.actionItems
     .map((item) => ({ item, source: sourceOf(s, item) }))
     .filter(({ source }) => (handWritten ? !source : !inFocus || source?.task.spaceId === inFocus));
-  const open = items.filter(({ item }) => !item.doneAt).sort(({ item: a }, { item: b }) => rank(a) - rank(b) || b.createdAt - a.createdAt);
+  const open = items.filter(({ item }) => !item.doneAt).sort(({ item: a }, { item: b }) => byPriority(a, b) || b.createdAt - a.createdAt);
   const done = items.filter(({ item }) => item.doneAt).sort(({ item: a }, { item: b }) => b.doneAt! - a.doneAt!);
   const suggested = s.runs.flatMap((run) => {
     const task = s.tasks.find((t) => t.id === run.taskId);
     if (!task || handWritten || (inFocus && task.spaceId !== inFocus) || runState(run, s.settings.runExpiryMinutes) !== "review") return [];
     return run.suggestions.filter((one) => !s.actionItems.some((item) => item.suggestionId === one.id)).map((suggestion) => ({ suggestion, run, task }));
-  });
+  }).sort((a, b) => byPriority(a.suggestion, b.suggestion));
   const listed = [...open, ...done];
   const shown = listed.find(({ item }) => item.id === actionAt?.id) ?? listed[0];
 
@@ -95,9 +92,9 @@ function SuggestedRow({ suggestion, run, task }: { suggestion: Suggestion; run: 
   return (
     <div className="mb-0.5 flex items-start rounded-lg pr-2.5 hover:bg-bg-hover">
       <button type="button" onClick={() => showDue({ runId: run.id })} className="flex min-w-0 flex-1 gap-2.5 rounded-lg py-2 pr-2.5 pl-3.5 text-left">
-        <PriorityIcon priority={suggestion.priority} className="mt-0.5" />
         <span className="min-w-0 flex-1">
-          <span className={cn(rowTitle, "text-fg")}>{suggestion.title}</span>
+          <PriorityTag priority={suggestion.priority} />
+          <span className={cn(rowTitle, "mt-1.5 text-fg")}>{suggestion.title}</span>
           <TaskPlace task={task} />
         </span>
       </button>

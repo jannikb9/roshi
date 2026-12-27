@@ -6,7 +6,7 @@ import { useStore } from "../store";
 import type { Run, Suggestion, Task } from "../types";
 import { SaveError, Sheet } from "./Dialogs";
 import { Markdown } from "./Markdown";
-import { PriorityIcon } from "./Priority";
+import { byPriority, PriorityTag } from "./Priority";
 import { Button, IconButton } from "./ui";
 
 /** Every time an agent did a task, the latest first, and what came out of it: of all tasks, or of one. */
@@ -266,7 +266,7 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
           {run.suggestions.length > 0 && (
             <section data-part="suggestions" className={cn("mt-6", column)}>
               <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Suggested tasks</h3>
-              {run.suggestions.map((suggestion) => (
+              {[...run.suggestions].sort(byPriority).map((suggestion) => (
                 <SuggestionRow key={suggestion.id} suggestion={suggestion} />
               ))}
             </section>
@@ -297,9 +297,9 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
   };
   return (
     <div className="mb-2 flex items-start gap-2.5 rounded-lg border border-border-subtle bg-bg px-3 py-2.5">
-      <PriorityIcon priority={suggestion.priority} className="mt-[3px]" />
       <div className="min-w-0 flex-1">
-        <div className="font-medium break-words text-fg">{suggestion.title}</div>
+        <PriorityTag priority={suggestion.priority} />
+        <div className="mt-1.5 font-medium break-words text-fg">{suggestion.title}</div>
         {suggestion.description && <Markdown text={suggestion.description} className="mt-1 text-[12px] leading-[18px] text-fg-subtle" />}
       </div>
       {item ? (
