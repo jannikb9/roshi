@@ -166,11 +166,14 @@ pub struct Replacement {
     pub lost: Vec<String>,
 }
 
-/// A file you picked to import, and what that would do.
+/// A file you picked to import, and what's in it.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Picked {
     path: PathBuf,
-    replacement: Replacement,
+    name: String,
+    saved_at: i64,
+    counts: Counts,
 }
 
 impl Contents {
@@ -266,7 +269,7 @@ impl Contents {
         let groups: HashMap<i64, i64> = self.groups.iter().map(|g| (g.id, g.space_id)).collect();
         for task in &self.tasks {
             if task.group_id.is_some_and(|g| groups.get(&g) != Some(&task.space_id)) {
-                return Err("a task is in a group of another problem space".into());
+                return Err("a routine is in a group of another problem space".into());
             }
         }
         for run in &self.runs {
@@ -393,6 +396,13 @@ fn stem(path: &Path) -> String {
     path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The board in an exported file, and when it was exported.
+fn read_file(path: &Path) -> Result<(Contents, i64)> {
+    let what = format!("“{}”", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read {what}: {e}"))?;
+    decode(&bytes, &what)
+}
+
 impl Store {
     /// The latest first.
     pub fn revisions(&self) -> Result<Vec<Revision>> {
@@ -448,11 +458,8 @@ impl Store {
 
     /// Puts an exported board in place of the board. Without `keep` it only says what that would do.
     pub fn import_from(&self, path: &Path, keep: bool) -> Result<Replacement> {
-        let name = stem(path);
-        let what = format!("“{}”", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
-        let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read {what}: {e}"))?;
-        let (contents, saved_at) = decode(&bytes, &what)?;
-        self.replace(contents, saved_at, name, "importing", keep)
+        let (contents, saved_at) = read_file(path)?;
+        self.replace(contents, saved_at, stem(path), "importing", keep)
     }
 
     /// All of it or nothing. Without `keep` it's done and then undone, so that whatever would stop it shows before you decide.
@@ -491,34 +498,34 @@ impl Store {
 // Tauri commands. The file dialogs open from here, so that the app's page needs no access to files.
 
 #[tauri::command]
-pub async fn revisions() -> Result<Vec<Revision>> {
-    with_store(|s| s.revisions()).await
+pub async fn revisions(workspace: i64) -> Result<Vec<Revision>> {
+    with_store(workspace, |s| s.revisions()).await
 }
 
 #[tauri::command]
-pub async fn save_revision(name: String) -> Result<Revision> {
-    with_store(move |s| s.save_revision(&name)).await
+pub async fn save_revision(workspace: i64, name: String) -> Result<Revision> {
+    with_store(workspace, move |s| s.save_revision(&name)).await
 }
 
 #[tauri::command]
-pub async fn delete_revision(id: i64) -> Result<()> {
-    with_store(move |s| s.delete_revision(id)).await
+pub async fn delete_revision(workspace: i64, id: i64) -> Result<()> {
+    with_store(workspace, move |s| s.delete_revision(id)).await
 }
 
 #[tauri::command]
-pub async fn preview_restore(id: i64) -> Result<Replacement> {
-    with_store(move |s| s.restore_revision(id, false)).await
+pub async fn preview_restore(workspace: i64, id: i64) -> Result<Replacement> {
+    with_store(workspace, move |s| s.restore_revision(id, false)).await
 }
 
 #[tauri::command]
-pub async fn restore_revision(id: i64) -> Result<Replacement> {
-    with_store(move |s| s.restore_revision(id, true)).await
+pub async fn restore_revision(workspace: i64, id: i64) -> Result<Replacement> {
+    with_store(workspace, move |s| s.restore_revision(id, true)).await
 }
 
 /// Asks where to, and says what the file is called, or nothing if you cancelled.
 #[tauri::command]
-pub async fn export_board(window: tauri::WebviewWindow, name: String) -> Result<Option<String>> {
-    with_store(move |s| {
+pub async fn export_board(workspace: i64, window: tauri::WebviewWindow, name: String) -> Result<Option<String>> {
+    with_store(workspace, move |s| {
         let picked = window.dialog().file().set_parent(&window).add_filter("Roshi board", &[EXTENSION]).set_file_name(format!("{name}.{EXTENSION}")).blocking_save_file();
         let Some(picked) = picked else { return Ok(None) };
         let path = picked.into_path().map_err(|e| e.to_string())?;
@@ -528,22 +535,27 @@ pub async fn export_board(window: tauri::WebviewWindow, name: String) -> Result<
     .await
 }
 
-/// Asks for a file and says what importing it would do, or nothing if you cancelled.
+/// Asks for a file and says what's in it, or nothing if you cancelled.
 #[tauri::command]
 pub async fn pick_board(window: tauri::WebviewWindow) -> Result<Option<Picked>> {
-    with_store(move |s| {
+    let pick = move || {
         let picked = window.dialog().file().set_parent(&window).add_filter("Roshi board", &[EXTENSION]).blocking_pick_file();
         let Some(picked) = picked else { return Ok(None) };
         let path = picked.into_path().map_err(|e| e.to_string())?;
-        let replacement = s.import_from(&path, false)?;
-        Ok(Some(Picked { path, replacement }))
-    })
-    .await
+        let (contents, saved_at) = read_file(&path)?;
+        Ok(Some(Picked { name: stem(&path), saved_at, counts: contents.counts(), path }))
+    };
+    tauri::async_runtime::spawn_blocking(pick).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn import_board(path: PathBuf) -> Result<Replacement> {
-    with_store(move |s| s.import_from(&path, true)).await
+pub async fn preview_import(workspace: i64, path: PathBuf) -> Result<Replacement> {
+    with_store(workspace, move |s| s.import_from(&path, false)).await
+}
+
+#[tauri::command]
+pub async fn import_board(workspace: i64, path: PathBuf) -> Result<Replacement> {
+    with_store(workspace, move |s| s.import_from(&path, true)).await
 }
 
 #[cfg(test)]

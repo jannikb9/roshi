@@ -284,6 +284,22 @@ impl Store {
         Ok(Next::Run(task, run))
     }
 
+    /// Starts a run of a task you picked, whatever is on top and however many runs are open: the limit
+    /// is for agents that take tasks by themselves. Not while it has an open run, as it isn't due then.
+    pub fn start_task(&self, id: i64, model: &str) -> Result<(Task, Run)> {
+        let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
+        let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [id], task_from_row).optional())?.ok_or_else(|| format!("There's no routine {id}"))?;
+        if task.agent_prompt.is_empty() {
+            return Err(format!("“{}” has no agent prompt, which says how to do it", task.title));
+        }
+        if !self.due()?.tasks.iter().any(|t| t.task_id == id) {
+            return Err(format!("“{}” has an open run already: it's in progress, or its result waits to be reviewed in Roshi", task.title));
+        }
+        let run = begin_run(&tx, id, model)?;
+        sql(tx.commit())?;
+        Ok((task, run))
+    }
+
     /// A run, as an agent that hands it in names it.
     pub fn run(&self, id: i64) -> Result<Run> {
         sql(self.conn.query_row("SELECT * FROM runs WHERE id = ?1", [id], run_from_row).optional())?.ok_or_else(|| format!("There's no run {id}"))
@@ -294,13 +310,13 @@ impl Store {
 // Tauri commands
 
 #[tauri::command]
-pub async fn due_tasks() -> Result<Due> {
-    with_store(|s| s.due()).await
+pub async fn due_tasks(workspace: i64) -> Result<Due> {
+    with_store(workspace, |s| s.due()).await
 }
 
 #[tauri::command]
-pub async fn set_due_order(order: Order) -> Result<Due> {
-    with_store(move |s| {
+pub async fn set_due_order(workspace: i64, order: Order) -> Result<Due> {
+    with_store(workspace, move |s| {
         s.set_due_order(order)?;
         s.due()
     })
@@ -308,8 +324,8 @@ pub async fn set_due_order(order: Order) -> Result<Due> {
 }
 
 #[tauri::command]
-pub async fn arrange_due(ids: Vec<i64>) -> Result<Due> {
-    with_store(move |s| {
+pub async fn arrange_due(workspace: i64, ids: Vec<i64>) -> Result<Due> {
+    with_store(workspace, move |s| {
         s.arrange_due(&ids)?;
         s.due()
     })
@@ -317,8 +333,8 @@ pub async fn arrange_due(ids: Vec<i64>) -> Result<Due> {
 }
 
 #[tauri::command]
-pub async fn set_run_limit(limit: i64) -> Result<Due> {
-    with_store(move |s| {
+pub async fn set_run_limit(workspace: i64, limit: i64) -> Result<Due> {
+    with_store(workspace, move |s| {
         s.set_run_limit(limit)?;
         s.due()
     })
@@ -326,8 +342,8 @@ pub async fn set_run_limit(limit: i64) -> Result<Due> {
 }
 
 #[tauri::command]
-pub async fn set_run_expiry(minutes: i64) -> Result<Due> {
-    with_store(move |s| {
+pub async fn set_run_expiry(workspace: i64, minutes: i64) -> Result<Due> {
+    with_store(workspace, move |s| {
         s.set_run_expiry(minutes)?;
         s.due()
     })
@@ -335,8 +351,8 @@ pub async fn set_run_expiry(minutes: i64) -> Result<Due> {
 }
 
 #[tauri::command]
-pub async fn forget_agent() -> Result<()> {
-    with_store(|s| s.forget_agent()).await
+pub async fn forget_agent(workspace: i64) -> Result<()> {
+    with_store(workspace, |s| s.forget_agent()).await
 }
 
 #[cfg(test)]
@@ -456,6 +472,28 @@ mod tests {
         store.save_task(Some(late.id), space, None, "Late", "", "Do it").unwrap();
         assert_eq!(ids(&store.due().unwrap()), [c, a, b, late.id]);
         assert!(store.run(999).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_task_you_pick_starts_over_the_limit_but_not_twice() {
+        let (dir, store) = fixture("picked");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = |title: &str, prompt: &str| store.save_task(None, space, None, title, "", prompt).unwrap().id;
+        let (a, b, bare) = (task("A", "Do it"), task("B", "Do it"), task("C", ""));
+        store.set_run_limit(1).unwrap();
+        store.start_run(a, "m").unwrap();
+        let (picked, run) = store.start_task(b, "m").unwrap();
+        assert_eq!((picked.id, run.task_id, store.due().unwrap().open), (b, b, 2));
+        assert!(store.start_task(b, "m").unwrap_err().contains("open run"));
+        store.complete_run(run.id, "Done", &[], &[], None).unwrap();
+        assert!(store.start_task(b, "m").unwrap_err().contains("open run"));
+        store.set_run_reviewed(run.id, true).unwrap();
+        assert!(store.start_task(b, " ").is_err());
+        assert!(store.start_task(b, "m").is_ok());
+        assert!(store.start_task(bare, "m").unwrap_err().contains("no agent prompt"));
+        assert!(store.start_task(999, "m").is_err());
+        assert_eq!(store.board().unwrap().runs.len(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn, plural } from "../lib/utils";
 import { useStore } from "../store";
-import type { Counts, Replacement, Revision } from "../types";
+import type { Counts, PickedBoard, Replacement, Revision } from "../types";
 import { Sheet } from "./Dialogs";
 import { Button, IconButton } from "./ui";
 
@@ -76,16 +76,18 @@ function SaveRevision() {
   );
 }
 
-/** What's about to replace the board: a revision, or a file by its path. */
-type Source = { of: "revision"; id: string } | { of: "file"; path: string };
+/** "2 problem spaces, 5 routines, 3 runs, 1 task". */
+const contentsOf = (counts: Counts) => [plural(counts.spaces, "problem space"), plural(counts.tasks, "routine"), plural(counts.runs, "run"), plural(counts.actionItems, "task")].join(", ");
 
 function RevisionList() {
   const set = useStore((s) => s.set);
   const restore = useStore((s) => s.restoreRevision);
   const importBoard = useStore((s) => s.importBoard);
+  const importWorkspace = useStore((s) => s.importWorkspace);
   const inTurn = useStore((s) => s.afterChanges);
   const [revisions, setRevisions] = useState<Revision[] | null>(null);
-  const [picked, setPicked] = useState<{ source: Source; replacement: Replacement } | null>(null);
+  const [picked, setPicked] = useState<{ id: string; replacement: Replacement } | null>(null);
+  const [file, setFile] = useState<PickedBoard | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -112,27 +114,40 @@ function RevisionList() {
   const look = (revision: Revision) =>
     attempt(async () => {
       const replacement = await inTurn(() => api.previewRestore(revision.id, useStore.getState()));
-      setPicked({ source: { of: "revision", id: revision.id }, replacement });
+      setPicked({ id: revision.id, replacement });
     });
   const open = () =>
     attempt(async () => {
       try {
-        const file = await inTurn(() => api.pickBoard(useStore.getState()));
-        if (file) setPicked({ source: { of: "file", path: file.path }, replacement: file.replacement });
+        setFile(await api.pickBoard());
       } catch (e) {
-        throw `${e} Your board is as it was.`;
+        throw `${e} Nothing was imported.`;
       }
     });
-  const replace = ({ source, replacement }: NonNullable<typeof picked>) =>
+  /** What was imported is what's shown then: in this list only if it's this workspace's board that was replaced. */
+  const importInto = (file: PickedBoard, into: string | null, work: () => Promise<void>) =>
+    attempt(async () => {
+      const here = into === useStore.getState().workspace;
+      try {
+        await work();
+      } catch (e) {
+        throw `${e} Nothing was imported.`;
+      }
+      if (!here) return set({ revisions: null });
+      setFile(null);
+      setDone(`Imported “${file.name}”. If there was a board before, it's the first revision below.`);
+      await list();
+    });
+  const putBack = ({ id, replacement }: NonNullable<typeof picked>) =>
     attempt(async () => {
       try {
-        await (source.of === "file" ? importBoard(source.path) : restore(source.id));
+        await restore(id);
       } catch (e) {
         throw `${e} Your board is as it was.`;
       } finally {
         setPicked(null);
       }
-      setDone(`${source.of === "file" ? "Imported" : "Restored"} “${replacement.name}”.${isEmpty(replacement.now) ? "" : " The board from before is the first revision below."}`);
+      setDone(`Restored “${replacement.name}”.${isEmpty(replacement.now) ? "" : " The board from before is the first revision below."}`);
       await list();
     });
   const exportBoard = () =>
@@ -147,11 +162,28 @@ function RevisionList() {
       await list();
     });
 
-  if (picked) return <Confirm {...picked} busy={busy} onCancel={() => !busy && setPicked(null)} onReplace={() => void replace(picked)} />;
+  if (picked) return <ConfirmRestore replacement={picked.replacement} busy={busy} onCancel={() => !busy && setPicked(null)} onRestore={() => void putBack(picked)} />;
+  if (file) {
+    const cancel = () => {
+      if (busy) return;
+      setFile(null);
+      setError(null);
+    };
+    return (
+      <ImportBoard
+        file={file}
+        busy={busy}
+        error={error}
+        onCancel={cancel}
+        onCreate={(name) => void importInto(file, null, () => importWorkspace(file.path, name))}
+        onReplace={(into) => void importInto(file, into, () => importBoard(file.path, into))}
+      />
+    );
+  }
   return (
     <Sheet open onClose={close} title="Revisions" className="flex max-h-[85vh] w-[620px] max-w-[calc(100vw-32px)] flex-col">
       <p className={cn("mt-1 max-w-[66ch] pr-6", note)}>
-        A revision is a copy of the whole board: problem spaces, groups, tasks with their prompts and order, runs with their results and artifacts, and action items. Save one with ⌘S.
+        A revision is a copy of the whole board: problem spaces, groups, routines with their prompts and order, runs with their results and artifacts, and tasks. Save one with ⌘S.
       </p>
       {done && (
         <p role="status" className="mt-3 text-[12px] leading-[18px] break-words text-add">
@@ -171,7 +203,7 @@ function RevisionList() {
                 {r.automatic && " · saved automatically"}
               </div>
               <div className={note}>
-                {plural(r.counts.spaces, "problem space")}, {plural(r.counts.tasks, "task")}, {plural(r.counts.runs, "run")}, {plural(r.counts.actionItems, "action item")}
+                {contentsOf(r.counts)}
               </div>
             </div>
             {deleting === r.id ? (
@@ -214,10 +246,10 @@ function RevisionList() {
 const kinds: [keyof Counts, string][] = [
   ["spaces", "Problem spaces"],
   ["groups", "Groups"],
-  ["tasks", "Tasks"],
+  ["tasks", "Routines"],
   ["runs", "Runs"],
   ["artifacts", "Artifacts"],
-  ["actionItems", "Action items"],
+  ["actionItems", "Tasks"],
 ];
 
 const isEmpty = (counts: Counts) => kinds.every(([key]) => counts[key] === 0);
@@ -229,15 +261,11 @@ function named(titles: string[]): string {
   return shown.length < 2 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 }
 
-/** What replacing the board does, before it's done. */
-function Confirm({ source, replacement: r, busy, onCancel, onReplace }: { source: Source; replacement: Replacement; busy: boolean; onCancel: () => void; onReplace: () => void }) {
-  const file = source.of === "file";
+/** What replacing a board does to it. */
+function Changes({ replacement: r, file }: { replacement: Replacement; file: boolean }) {
   const runs = (titles: string[]) => `The ${titles.length === 1 ? "run" : "runs"} in progress of ${named(titles)}`;
   return (
-    <Sheet open onClose={onCancel} keep title={`${file ? "Import" : "Restore"} “${r.name}”?`} className="max-h-[85vh] w-[620px] max-w-[calc(100vw-32px)] overflow-y-auto break-words">
-      <p className={cn("mt-1", note)}>
-        {file ? "Exported" : "Saved"}: {when(r.savedAt)}. It replaces everything on the board.
-      </p>
+    <>
       <table className="tabular mt-3 w-full text-[12px] text-fg-muted">
         <thead>
           <tr className="border-b border-border-subtle text-right text-fg-subtle">
@@ -265,19 +293,119 @@ function Confirm({ source, replacement: r, busy, onCancel, onReplace }: { source
         )}
         {r.lost.length > 0 && (
           <li className="text-warn">
-            {runs(r.lost)} {r.lost.length === 1 ? "goes, because its task isn't" : "go, because their tasks aren't"} in this {file ? "file" : "revision"}. {r.lost.length === 1 ? "Its agent can't hand it" : "Their agents can't hand them"} in.
+            {runs(r.lost)} {r.lost.length === 1 ? "goes, because its routine isn't" : "go, because their routines aren't"} in this {file ? "file" : "revision"}. {r.lost.length === 1 ? "Its agent can't hand it" : "Their agents can't hand them"} in.
           </li>
         )}
-        <li>Your run limits, the connected agent and Linear stay as they are.</li>
+        <li>The run limits, the connected agent and Linear stay as they are.</li>
       </ul>
+    </>
+  );
+}
+
+const sheet = "max-h-[85vh] w-[620px] max-w-[calc(100vw-32px)] overflow-y-auto break-words";
+
+/** What restoring a revision does, before it's done. */
+function ConfirmRestore({ replacement, busy, onCancel, onRestore }: { replacement: Replacement; busy: boolean; onCancel: () => void; onRestore: () => void }) {
+  return (
+    <Sheet open onClose={onCancel} keep title={`Restore “${replacement.name}”?`} className={sheet}>
+      <p className={cn("mt-1", note)}>Saved: {when(replacement.savedAt)}. It replaces everything on the board.</p>
+      <Changes replacement={replacement} file={false} />
       <div className="mt-4 flex justify-end gap-2">
         <Button disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={busy} onClick={onReplace}>
-          {file ? "Replace the board" : "Restore revision"}
+        <Button variant="primary" disabled={busy} onClick={onRestore}>
+          Restore revision
         </Button>
       </div>
+    </Sheet>
+  );
+}
+
+/** Where a picked file goes: into a workspace of its own, unless you pick one whose board it replaces. */
+function ImportBoard({ file, busy, error, onCancel, onCreate, onReplace }: { file: PickedBoard; busy: boolean; error: string | null; onCancel: () => void; onCreate: (name: string) => void; onReplace: (into: string) => void }) {
+  const workspaces = useStore((s) => s.workspaces);
+  const open = useStore((s) => s.workspace);
+  const inTurn = useStore((s) => s.afterChanges);
+  const [replaces, setReplaces] = useState(false);
+  const [name, setName] = useState(file.name);
+  const [into, setInto] = useState(open);
+  const [preview, setPreview] = useState<{ into: string; replacement: Replacement } | { into: string; error: string } | null>(null);
+  useEffect(() => {
+    if (!replaces) return;
+    let current = true;
+    inTurn(() => api.previewImport(into, file.path, useStore.getState())).then(
+      (replacement) => current && setPreview({ into, replacement }),
+      (e) => current && setPreview({ into, error: String(e) }),
+    );
+    return () => void (current = false);
+  }, [replaces, into, file.path, inTurn]);
+  // Not what the workspace picked before would become.
+  const shown = replaces && preview?.into === into ? preview : null;
+  const ready = replaces ? shown !== null && "replacement" in shown : name.trim() !== "";
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !ready) return;
+    if (replaces) onReplace(into);
+    else onCreate(name.trim());
+  };
+  const choice = "flex w-fit items-center gap-2 text-[13px] font-medium text-fg";
+  return (
+    <Sheet open onClose={onCancel} keep title={`Import “${file.name}”`} className={sheet}>
+      <p className={cn("mt-1", note)}>
+        Exported: {when(file.savedAt)}. {contentsOf(file.counts)}.
+      </p>
+      <form onSubmit={submit}>
+        <fieldset disabled={busy} className="mt-4 space-y-4">
+          <legend className="sr-only">Where the board goes</legend>
+          <div>
+            <label className={choice}>
+              <input type="radio" name="where" checked={!replaces} onChange={() => setReplaces(false)} className="accent-accent" />
+              Create a new workspace
+            </label>
+            {!replaces && (
+              <div className="mt-2 pl-5.5">
+                <input
+                  aria-label="Name of the workspace"
+                  placeholder="Name of the workspace"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="selectable h-8 w-full rounded-md border border-border bg-bg-inset px-2 text-[13px] text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+                />
+                <p className={cn("mt-1.5", note)}>Your other workspaces stay as they are. The new one has no agent until you connect one.</p>
+              </div>
+            )}
+          </div>
+          <div>
+            <label className={choice}>
+              <input type="radio" name="where" checked={replaces} onChange={() => setReplaces(true)} className="accent-accent" />
+              Replace an existing workspace
+            </label>
+            {replaces && (
+              <div className="mt-2 pl-5.5">
+                <select aria-label="Workspace to replace" value={into} onChange={(e) => setInto(e.target.value)} className="h-8 w-full rounded-md border border-border bg-bg px-1.5 text-[13px] text-fg">
+                  {workspaces.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                      {w.id === open ? " (open now)" : ""}
+                    </option>
+                  ))}
+                </select>
+                {shown && ("replacement" in shown ? <Changes replacement={shown.replacement} file /> : <Failure>{shown.error}</Failure>)}
+              </div>
+            )}
+          </div>
+        </fieldset>
+        {error && <Failure>{error}</Failure>}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy || !ready}>
+            {replaces ? "Replace workspace" : "Create workspace"}
+          </Button>
+        </div>
+      </form>
     </Sheet>
   );
 }

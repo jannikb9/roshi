@@ -34,7 +34,7 @@ function History({ taskId, runId }: { taskId: string | null; runId?: string }) {
         <div className="mt-0.5 flex h-6 items-center gap-1 text-[12px] text-fg-subtle">
           <span className="truncate">{tasks.find((t) => t.id === taskId)?.title}</span>
           <Button className="h-6" onClick={() => set({ history: { taskId: null } })}>
-            Show all tasks
+            Show all routines
           </Button>
         </div>
       )}
@@ -48,7 +48,7 @@ function History({ taskId, runId }: { taskId: string | null; runId?: string }) {
           <RunDetail key={shown.run.id} {...shown} />
         </div>
       ) : (
-        <p className="m-auto text-[13px] text-fg-subtle">{taskId ? "This task hasn't been run yet." : "No task has been run yet."}</p>
+        <p className="m-auto text-[13px] text-fg-subtle">{taskId ? "This routine hasn't been run yet." : "No routine has been run yet."}</p>
       )}
       <SaveError />
       {/* Last, so that the dialog opens with the runs in focus. */}
@@ -166,7 +166,7 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
       ) : (
         <div className="selectable min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px] leading-5 text-fg-muted">
           {state === "expired" ? (
-            <span className="text-fg-subtle">It wasn't handed in within {expiryText(expiry)}, so it expired and its task is due again. The agent can still hand it in.</span>
+            <span className="text-fg-subtle">It wasn't handed in within {expiryText(expiry)}, so it expired and its routine is back in the queue. The agent can still hand it in.</span>
           ) : run.completedAt === null ? (
             <span className="text-fg-subtle">The result is here once the run is completed.</span>
           ) : (
@@ -174,7 +174,7 @@ export function RunDetail({ run, task, footer }: { run: Run; task: Task; footer?
           )}
           {run.suggestions.length > 0 && (
             <section className="mt-6 max-w-[70ch]">
-              <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Suggested action items</h3>
+              <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Suggested tasks</h3>
               {run.suggestions.map((suggestion) => (
                 <SuggestionRow key={suggestion.id} suggestion={suggestion} />
               ))}
@@ -217,7 +217,7 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
         </Button>
       ) : (
         <Button variant="outline" disabled={busy} onClick={() => void onAdd()}>
-          <Plus className="size-3.5" /> Add action item
+          <Plus className="size-3.5" /> Add task
         </Button>
       )}
     </div>

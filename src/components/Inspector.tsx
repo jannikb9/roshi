@@ -66,7 +66,7 @@ export function Inspector({ item }: { item: Item }) {
             <GroupIcon group={area} className="size-3" />
             {area.name}
           </dd>
-          <dt className="text-fg-subtle">Task</dt>
+          <dt className="text-fg-subtle">Routine</dt>
           <dd className="text-fg-muted">{task.title}</dd>
           <dt className="text-fg-subtle">Agent</dt>
           <dd className="flex items-center gap-1.5 text-fg-muted">

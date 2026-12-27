@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
 import * as mock from "./mock";
-import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked } from "./types";
+import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Workspace } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -27,7 +27,16 @@ export interface Slot {
 /** What's open among the due tasks: a run in progress or to review, or a task that waits for one. */
 export type DueAt = { runId: string } | { taskId: string };
 
+/** Where the workspace that was open last is kept, to open it again. */
+const LAST_WORKSPACE = "workspace";
+
 interface State {
+  workspaces: Workspace[];
+  /** The one that's open. Everything below is what's in it. */
+  workspace: string;
+  /** While another one is being read. Nothing can be changed until it's there. */
+  switching: boolean;
+  workspacesOpen: boolean;
   spaces: Space[];
   areas: Area[];
   tasks: Task[];
@@ -91,6 +100,14 @@ interface State {
   hiddenSections: Record<string, boolean>;
 
   load: () => Promise<void>;
+  /** Reads again which workspaces there are, and what waits in each. */
+  loadWorkspaces: () => Promise<void>;
+  openWorkspace: (id: string) => Promise<void>;
+  /** Creates an empty one and opens it. */
+  createWorkspace: (name: string) => Promise<void>;
+  renameWorkspace: (id: string, name: string) => Promise<void>;
+  /** With everything in it. If it's open, another one is opened first. */
+  deleteWorkspace: (id: string) => Promise<void>;
   tick: () => void;
   /** These show a view, at one of what it lists if given. It shows all problem spaces if the one in focus would hide that. */
   showBoard: () => void;
@@ -143,7 +160,10 @@ interface State {
   /** These fail with what to say about it. The last two replace the board, which is saved as a revision first. */
   saveRevision: (name: string) => Promise<void>;
   restoreRevision: (id: string) => Promise<void>;
-  importBoard: (path: string) => Promise<void>;
+  /** Puts an exported board in place of a workspace's, and opens that one. */
+  importBoard: (path: string, into: string) => Promise<void>;
+  /** Creates a workspace with an exported board in it, and opens it. */
+  importWorkspace: (path: string, name: string) => Promise<void>;
   /** Makes an action item of what an agent suggested. */
   addSuggestion: (suggestion: Suggestion) => Promise<void>;
   updateActionItem: (id: string, change: Partial<Pick<ActionItem, "title" | "description" | "priority">>) => Promise<void>;
@@ -164,7 +184,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -284,6 +304,13 @@ export const useStore = create<State>((set, get) => {
     linearAsked++;
     set({ linear, linearAt: Date.now() });
   };
+  /** As `linearIs`, for what may take a while: Linear is asked again if another workspace was opened meanwhile, which has a team of its own. */
+  const linearFrom = async (work: Promise<LinearConnection>) => {
+    const { workspace } = get();
+    const linear = await work;
+    if (get().workspace === workspace) linearIs(linear);
+    else await readLinear(false, false);
+  };
   const readLinear = async (ask: boolean, keep: boolean) => {
     const asked = ++linearAsked;
     try {
@@ -322,7 +349,50 @@ export const useStore = create<State>((set, get) => {
     get().focusBoard();
   };
 
+  /** Puts another workspace in place of the one that's open. Fails if it can't be read, and then changes nothing. */
+  const enter = async (id: string) => {
+    // What's being written is part of the workspace that's left.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    set({ switching: true, saveError: null });
+    try {
+      // In turn, so that the changes under way are still saved where they were made.
+      await inTurn(async () => {
+        const board = await api.openWorkspace(id, get());
+        linearAsked++;
+        set((s) => ({
+          ...board,
+          workspace: id,
+          loadError: null,
+          due: null,
+          linear: null,
+          linearAt: 0,
+          focus: { type: "board" },
+          handWritten: false,
+          flight: s.flight + 1,
+          filter: "all",
+          editing: null,
+          promptOf: null,
+          history: null,
+          dueAt: null,
+          actionAt: null,
+          dragging: false,
+          dropAt: null,
+          dropSlot: null,
+          hiddenSections: {},
+          holding: false,
+        }));
+      });
+      localStorage.setItem(LAST_WORKSPACE, id);
+    } finally {
+      set({ switching: false });
+    }
+  };
+
   return {
+  workspaces: [],
+  workspace: "1",
+  switching: false,
+  workspacesOpen: false,
   spaces: [],
   areas: [],
   tasks: [],
@@ -333,8 +403,8 @@ export const useStore = create<State>((set, get) => {
   linearAt: 0,
   linearWaiting: false,
   log: [
-    { ...entry("claude", "roshi task next", "Watch sessions that leave at the delivery step", "session 7f3a2"), at: Date.now() - 0.6 * HOUR },
-    { ...entry("claude", "roshi task next", "Place 12 orders with different carts", "session 7f3a5"), at: Date.now() - 0.9 * HOUR },
+    { ...entry("claude", "roshi routine next", "Watch sessions that leave at the delivery step", "session 7f3a2"), at: Date.now() - 0.6 * HOUR },
+    { ...entry("claude", "roshi routine next", "Place 12 orders with different carts", "session 7f3a5"), at: Date.now() - 0.9 * HOUR },
     { ...entry("claude", 'roshi problem add --severity high --seen 3/3 "A cart with 60 items shows nothing for 40 seconds after Pay"', "#7", "session 7f3a5"), at: Date.now() - 0.87 * HOUR },
     { ...entry("claude", "roshi progress 22/40", undefined, "session 7f3a2"), at: Date.now() - 60_000 },
   ].sort((a, b) => a.at - b.at),
@@ -370,11 +440,60 @@ export const useStore = create<State>((set, get) => {
 
   load: async () => {
     try {
+      const workspaces = await api.workspaces();
+      set({ workspaces });
+      const last = isTauri ? localStorage.getItem(LAST_WORKSPACE) : null;
+      const { id } = workspaces.find((w) => w.id === last) ?? workspaces[0];
+      if (id !== get().workspace) return await enter(id);
       const board = await api.loadBoard();
       set((s) => ({ ...board, loadError: null, flight: s.flight + 1 }));
     } catch (e) {
       set({ loadError: String(e) });
     }
+  },
+  loadWorkspaces: async () => {
+    try {
+      set({ workspaces: await api.workspaces() });
+    } catch {
+      // The next change tries again.
+    }
+  },
+  openWorkspace: async (id) => {
+    if (id === get().workspace || get().switching) return;
+    try {
+      await enter(id);
+      void get().loadWorkspaces();
+    } catch (e) {
+      set({ saveError: `Couldn't open that workspace: ${e}` });
+    }
+  },
+  createWorkspace: async (name) => {
+    const workspace = await created(() => api.saveWorkspace(null, name));
+    if (!workspace) return;
+    set((s) => ({ view: "board", workspaces: [...s.workspaces, workspace] }));
+    await get().openWorkspace(workspace.id);
+  },
+  renameWorkspace: async (id, name) => {
+    const rename = (name: string) => set((s) => ({ workspaces: s.workspaces.map((w) => (w.id === id ? { ...w, name } : w)) }));
+    const before = get().workspaces.find((w) => w.id === id)!.name;
+    rename(name);
+    set({ saveError: null });
+    try {
+      await inTurn(() => api.saveWorkspace(id, name));
+    } catch (e) {
+      rename(before);
+      set({ saveError: `The workspace wasn't renamed: ${e}` });
+    }
+  },
+  deleteWorkspace: async (id) => {
+    const { workspaces, workspace } = get();
+    const next = workspaces.find((w) => w.id !== id);
+    if (!next) return;
+    if (id === workspace) await get().openWorkspace(next.id);
+    // It couldn't be left, and has said why.
+    if (get().workspace === id) return;
+    await deleted(() => api.deleteWorkspace(id));
+    await get().loadWorkspaces();
   },
 
   tick: () =>
@@ -419,13 +538,13 @@ export const useStore = create<State>((set, get) => {
         if (open < s.limit) {
           const next = tasks[waiting];
           tasks[waiting] = { ...next, status: "running" };
-          log.push(entry(next.runner ?? "claude", "roshi task next", next.title, sessionOf(next)));
+          log.push(entry(next.runner ?? "claude", "roshi routine next", next.title, sessionOf(next)));
           runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], result: "", startedAt: now, completedAt: null, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }, ...runs];
         } else {
           holding = true;
           if (!s.holding) {
             const count = tasks.filter((t) => t.status === "queued").length;
-            log.push(entry("roshi", "hold", `${open} of ${s.limit} unresolved. ${count} ${count === 1 ? "task waits" : "tasks wait"} until you resolve some.`));
+            log.push(entry("roshi", "hold", `${open} of ${s.limit} unresolved. ${count} ${count === 1 ? "routine waits" : "routines wait"} until you resolve some.`));
           }
         }
       }
@@ -548,7 +667,7 @@ export const useStore = create<State>((set, get) => {
   createTask: async (given, areaId) => {
     const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
     if (!spaceId) return get().createSpace();
-    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New task", notes: "" }));
+    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New routine", notes: "" }));
     if (task) set((s) => ({ view: "board", tasks: [...s.tasks, task], editing: { type: "task", id: task.id, field: "title", fresh: true } }));
   },
   updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
@@ -606,7 +725,7 @@ export const useStore = create<State>((set, get) => {
   setDueOrder: async (order) => {
     const asked = ++dueAsked;
     try {
-      const due = await api.setDueOrder(order, get());
+      const due = await inTurn(() => api.setDueOrder(order, get()));
       if (asked === dueAsked) set({ due });
     } catch (e) {
       set({ saveError: `Couldn't change the order: ${e}` });
@@ -616,7 +735,7 @@ export const useStore = create<State>((set, get) => {
     const before = get().settings;
     set({ settings: { ...before, runLimit } });
     try {
-      const due = await api.setRunLimit(runLimit, get());
+      const due = await inTurn(() => api.setRunLimit(runLimit, get()));
       set({ due });
     } catch (e) {
       set({ settings: before, saveError: `Couldn't change how many runs may be open: ${e}` });
@@ -626,7 +745,7 @@ export const useStore = create<State>((set, get) => {
     const before = get().settings;
     set({ settings: { ...before, runExpiryMinutes } });
     try {
-      const due = await api.setRunExpiry(runExpiryMinutes, get());
+      const due = await inTurn(() => api.setRunExpiry(runExpiryMinutes, get()));
       set({ due });
     } catch (e) {
       set({ settings: before, saveError: `Couldn't change when runs expire: ${e}` });
@@ -636,7 +755,7 @@ export const useStore = create<State>((set, get) => {
     const { agent } = get().settings;
     set((s) => ({ settings: { ...s.settings, agent: null } }));
     try {
-      await api.forgetAgent();
+      await inTurn(api.forgetAgent);
     } catch (e) {
       set((s) => ({ settings: { ...s.settings, agent }, saveError: `Couldn't disconnect the agent: ${e}` }));
     }
@@ -669,7 +788,7 @@ export const useStore = create<State>((set, get) => {
     const tasks = ids.map((id) => before.tasks.find((t) => t.taskId === id)!).map((t) => ({ ...t, explores: false }));
     set({ due: { ...before, order: "manual", tasks } });
     try {
-      const due = await api.arrangeDue(ids, get());
+      const due = await inTurn(() => api.arrangeDue(ids, get()));
       if (asked === dueAsked) set({ due });
     } catch (e) {
       if (asked === dueAsked) set({ due: before });
@@ -678,7 +797,7 @@ export const useStore = create<State>((set, get) => {
   },
   refreshRuns: async () => {
     try {
-      const { runs, settings } = await api.loadBoard();
+      const { runs, settings } = await inTurn(() => api.loadBoard());
       set((s) => ({ runs, settings: { ...s.settings, agent: settings.agent } }));
     } catch {
       // The next change tries again.
@@ -687,9 +806,19 @@ export const useStore = create<State>((set, get) => {
   afterChanges: inTurn,
   saveRevision: (name) => inTurn(() => api.saveRevision(name, get())),
   restoreRevision: (id) => replace(() => api.restoreRevision(id, get())),
-  importBoard: (path) => replace(() => api.importBoard(path, get())),
+  importBoard: async (path, into) => {
+    if (into === get().workspace) return replace(() => api.importBoard(path, get()));
+    await inTurn(() => api.importElsewhere(into, path));
+    set({ view: "board" });
+    await get().openWorkspace(into);
+  },
+  importWorkspace: async (path, name) => {
+    const workspace = await inTurn(() => api.importWorkspace(name, path));
+    set((s) => ({ view: "board", workspaces: [...s.workspaces, workspace] }));
+    await get().openWorkspace(workspace.id);
+  },
   createActionItem: async () => {
-    const item = await created(() => api.saveActionItem(null, { title: "New action item", description: "", priority: 0 }));
+    const item = await created(() => api.saveActionItem(null, { title: "New task", description: "", priority: 0 }));
     if (!item) return;
     // It's from no problem space, so with one in focus it wouldn't be listed.
     if (focusedSpace(get())) get().focusBoard();
@@ -711,13 +840,13 @@ export const useStore = create<State>((set, get) => {
     const known = linear !== null && "labels" in linear;
     if (!known || Date.now() - linearAt > 24 * HOUR) await readLinear(false, known);
   },
-  setLinearTeam: async (id) => linearIs(await api.setLinearTeam(id)),
-  connectLinear: async (key) => linearIs(await api.linearConnect(key)),
+  setLinearTeam: async (id) => linearFrom(api.setLinearTeam(id)),
+  connectLinear: async (key) => linearFrom(api.linearConnect(key)),
   loginLinear: async () => {
     const login = ++linearLogins;
     set({ linearWaiting: true });
     try {
-      linearIs(await api.linearLogin());
+      await linearFrom(api.linearLogin());
     } catch (e) {
       // A cancelled one says nothing.
       if (login === linearLogins) throw e;

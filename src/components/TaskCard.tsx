@@ -165,7 +165,7 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
         </button>
       </Tooltip>
       <div className="flex min-w-0 flex-1 flex-col">
-        <Editable label="Task" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
+        <Editable label="Routine" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
         <Editable label="Details" value={task.notes ?? ""} multiline placeholder="Add details" focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
       </div>
     </div>
@@ -235,7 +235,7 @@ function TaskMenu({ task }: { task: Task }) {
                 <MenuLine />
               </>
             )}
-            <DeleteItem label="Delete task" warning={hasRuns ? "This also deletes its run history. It can't be undone." : "This can't be undone."} onDelete={() => void remove(task.id)} />
+            <DeleteItem label="Delete routine" warning={hasRuns ? "This also deletes its run history. It can't be undone." : "This can't be undone."} onDelete={() => void remove(task.id)} />
           </>
         );
       }}

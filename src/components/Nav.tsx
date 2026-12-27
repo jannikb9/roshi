@@ -16,8 +16,8 @@ export function Nav() {
   const toDo = useStore((s) => s.actionItems.filter((item) => !item.doneAt).length);
   const views: [View, string, string, typeof ListTodo, () => void, number][] = [
     ["board", "Board", "B", LayoutDashboard, showBoard, 0],
-    ["due", "Due tasks", "U", ListOrdered, () => showDue(), toReview ? 0 : due],
-    ["actions", "Action items", "A", ListTodo, () => showActions(), toDo],
+    ["due", "Queue", "Q", ListOrdered, () => showDue(), toReview ? 0 : due],
+    ["actions", "Tasks", "T", ListTodo, () => showActions(), toDo],
   ];
   return (
     <nav aria-label="Views" className="flex flex-col gap-0.5 px-2.5 pb-3">

@@ -1,54 +1,62 @@
-//! `roshi task next` and `roshi task done`: how agents get tasks and hand in what came out, and
+//! `roshi routine next`, `roshi routine start` and `roshi routine done`: how agents get routines and hand in what came out, and
 //! `roshi agent connected`: how one says that it does so on a schedule. It's the
 //! app's own program, run with words after it, and it works on the same data whether the app is open
 //! or not.
 
 use crate::board::{now_ms, sql, Artifact, NewSuggestion, Result, Run, Store, Task};
 use crate::due::Next;
+use crate::workspace::{parse_run, run_name, FIRST};
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
 
-const USAGE: &str = "Roshi keeps a list of due tasks. An agent asks for the one on top, does it, and hands in what came out.
+const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one on top, does it, and hands in what came out.
 
-  roshi task next --model <model> [--json]
-      Starts a run of the next due task and prints what to do, with the run's number and what the
-      task's problem space is about. If earlier runs of the task left a memory, it prints that too.
-      Prints that nothing is due when as many runs are open as you allow, or when every task with
+  roshi routine next --model <model> [--workspace <number>] [--json]
+      Starts a run of the next routine in the queue and prints what to do, with the run's number and what the
+      routine's problem space is about. If earlier runs of the routine left a memory, it prints that too.
+      Prints that nothing is due when as many runs are open as you allow, or when every routine with
       an agent prompt has an open run. A run is open until you've reviewed what came out.
+      Each workspace has routines of its own. Without --workspace, it's the first one's.
 
-  roshi task done <run> --result <file> [--artifact <file.html>]… [--suggestions <file.json>] [--memory <file>]
-      Completes the run. The result is Markdown, from a file or with - from standard input.
+  roshi routine start <routine> --model <model> [--workspace <number>] [--json]
+      As roshi routine next, but for the routine with that number, wherever it is in the queue and however
+      many runs are open.
+
+  roshi routine done <run> --result <file> [--artifact <file.html>]… [--suggestions <file.json>] [--memory <file>]
+      Completes the run, named as it was when it started, as in 12 or 2-12. The result is Markdown, from a file or with - from standard input.
       Each artifact is an HTML page that came out of it, by its file name.
-      Suggested action items are a JSON list of {\"title\", \"description\", \"priority\"}: the
+      Suggested tasks are a JSON list of {\"title\", \"description\", \"priority\"}: the
       description is Markdown, the priority urgent, high, medium, low or none.
-      The memory is Markdown for the task's next run, which starts without knowing anything of this
+      The memory is Markdown for the routine's next run, which starts without knowing anything of this
       one. You decide what it needs, such as which recordings were already watched, or how far you
       got. It replaces the memory there was, so keep what still matters of that. Without --memory,
       it stays as it is.
 
-  roshi agent connected --pace <how often>
-      Tells Roshi that you're scheduled to do its tasks, and how often, as in \"every hour\". Say it
+  roshi agent connected --pace <how often> [--workspace <number>]
+      Tells Roshi that you're scheduled to do a workspace's routines, and how often, as in \"every hour\". Say it
       again when that changes.";
 
 /// What the app does with these words: `None` when they're not a command, and it should open.
 pub fn run(args: &[String]) -> Option<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Routines were called tasks once: agents scheduled back then still say `roshi task`.
     let done = match words.as_slice() {
         // Asking for help after a command, as with most tools, shows it instead of running the command.
-        ["help" | "--help" | "-h"] | ["task" | "agent", "help"] => {
+        ["help" | "--help" | "-h"] | ["routine" | "task" | "agent", "help"] => {
             println!("{USAGE}");
             return Some(0);
         }
-        ["task" | "agent", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
+        ["routine" | "task" | "agent", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
             println!("{USAGE}");
             return Some(0);
         }
-        ["task", "next", rest @ ..] => next(rest),
-        ["task", "done", rest @ ..] => finish(rest),
+        ["routine" | "task", "next", rest @ ..] => next(rest),
+        ["routine" | "task", "start", rest @ ..] => start(rest),
+        ["routine" | "task", "done", rest @ ..] => finish(rest),
         ["agent", "connected", rest @ ..] => connected(rest),
-        ["task" | "agent", ..] => {
+        ["routine" | "task" | "agent", ..] => {
             eprintln!("{USAGE}");
             return Some(2);
         }
@@ -99,6 +107,11 @@ impl<'a> Options<'a> {
         }
     }
 
+    /// The workspace it's about: the first, unless it says which.
+    fn workspace(&self) -> Result<i64> {
+        self.one("--workspace")?.map_or(Ok(FIRST), |id| id.parse().map_err(|_| format!("{id} isn't a workspace's number")))
+    }
+
     /// Refuses what isn't one of `known`, which is likely a typo.
     fn only(&self, known: &[&str]) -> Result<()> {
         match self.pairs.iter().find(|(n, _)| !known.contains(n)) {
@@ -119,12 +132,13 @@ fn read(file: &str) -> Result<String> {
 
 fn next(words: &[&str]) -> Result<()> {
     let options = options(words, &["--json"])?;
-    options.only(&["--model"])?;
+    options.only(&["--model", "--workspace"])?;
     if let Some(word) = options.rest.first() {
-        return Err(format!("roshi task next takes no {word}. See roshi help."));
+        return Err(format!("roshi routine next takes no {word}. See roshi help."));
     }
-    let model = options.one("--model")?.ok_or("Say which model does the task, with --model.")?;
-    let store = Store::open()?;
+    let model = options.one("--model")?.ok_or("Say which model does the routine, with --model.")?;
+    let workspace = options.workspace()?;
+    let store = Store::open(workspace)?;
     let json = options.flags.contains(&"--json");
     let (task, run) = match store.next_task(model)? {
         Next::Run(task, run) => (task, run),
@@ -140,24 +154,48 @@ fn next(words: &[&str]) -> Result<()> {
             if json {
                 println!("{}", json!({ "run": null, "why": "nothing" }));
             } else {
-                println!("Nothing is due: every task with an agent prompt has an open run, or none has one.");
+                println!("Nothing is due: every routine with an agent prompt has an open run, or none has one.");
             }
             return Ok(());
         }
     };
-    let (space, description, group) = whereabouts(&store, &task)?;
+    hand_out(&store, workspace, &task, &run, json)
+}
+
+fn start(words: &[&str]) -> Result<()> {
+    let options = options(words, &["--json"])?;
+    options.only(&["--model", "--workspace"])?;
+    let id = match options.rest.as_slice() {
+        [id] => id.parse::<i64>().map_err(|_| format!("{id} isn't a routine's number"))?,
+        [] => return Err("Say which routine to start: roshi routine start <routine> --model <model>".into()),
+        [_, word, ..] => return Err(format!("roshi routine start takes no {word}. See roshi help.")),
+    };
+    let model = options.one("--model")?.ok_or("Say which model does the routine, with --model.")?;
+    let workspace = options.workspace()?;
+    let store = Store::open(workspace)?;
+    let (task, run) = store.start_task(id, model)?;
+    hand_out(&store, workspace, &task, &run, options.flags.contains(&"--json"))
+}
+
+/// Prints what an agent needs to do the task that a run was started of.
+fn hand_out(store: &Store, workspace: i64, task: &Task, run: &Run, json: bool) -> Result<()> {
+    let (space, description, group) = whereabouts(store, task)?;
     let memory = store.memory(task.id)?;
     if json {
+        let routine = json!({ "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes });
         let brief = json!({
-            "run": run.id,
-            "task": { "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes },
+            // A number where it always was one.
+            "run": if workspace == FIRST { json!(run.id) } else { json!(run_name(workspace, run.id)) },
+            "routine": routine,
+            // As routines were called before.
+            "task": routine,
             "problemSpace": { "name": space, "description": description },
             "group": group,
             "memory": memory,
         });
         println!("{brief}");
     } else {
-        println!("{}", brief(&task, &run, &space, &description, group.as_deref(), memory.as_deref()));
+        println!("{}", brief(task, &run_name(workspace, run.id), &space, &description, group.as_deref(), memory.as_deref()));
     }
     Ok(())
 }
@@ -173,8 +211,8 @@ fn whereabouts(store: &Store, task: &Task) -> Result<(String, String, Option<Str
 }
 
 /// What an agent reads: what the task is about, how to do it, what earlier runs left for it, and how to hand it in.
-fn brief(task: &Task, run: &Run, space: &str, description: &str, group: Option<&str>, memory: Option<&str>) -> String {
-    let mut text = format!("Run {} of “{}”\n", run.id, task.title);
+fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&str>, memory: Option<&str>) -> String {
+    let mut text = format!("Run {run} of “{}”\n", task.title);
     text += &format!("Problem space: {space}\n");
     if let Some(group) = group {
         text += &format!("Group: {group}\n");
@@ -187,16 +225,15 @@ fn brief(task: &Task, run: &Run, space: &str, description: &str, group: Option<&
         text += &format!("\nDetails:\n{}\n", task.notes);
     }
     if let Some(memory) = memory {
-        text += &format!("\nMemory, which earlier runs of this task left for you:\n{memory}\n");
+        text += &format!("\nMemory, which earlier runs of this routine left for you:\n{memory}\n");
     }
     text += &format!(
-        "\nWhen it's done, hand in what came out:\n  roshi task done {} --result result.md\n\
-        Add --artifact page.html for each HTML page it made, and --suggestions suggestions.json for action\n\
-        items it suggests: [{{\"title\": \"…\", \"description\": \"Markdown\", \"priority\": \"high\"}}]\n\n\
-        The next run of this task starts without knowing anything of this one. Decide what it will need, such\n\
+        "\nWhen it's done, hand in what came out:\n  roshi routine done {run} --result result.md\n\
+        Add --artifact page.html for each HTML page it made, and --suggestions suggestions.json for tasks\n\
+        it suggests to the user: [{{\"title\": \"…\", \"description\": \"Markdown\", \"priority\": \"high\"}}]\n\n\
+        The next run of this routine starts without knowing anything of this one. Decide what it will need, such\n\
         as which items you already looked at, so that it doesn't do them again, or how far you got. Write that\n\
-        to a file and add --memory memory.md. ",
-        run.id
+        to a file and add --memory memory.md. "
     );
     text += match memory {
         Some(_) => "It replaces the memory above, so keep what still matters of that and\ndrop the rest. Without --memory, it stays as it is.",
@@ -208,10 +245,10 @@ fn brief(task: &Task, run: &Run, space: &str, description: &str, group: Option<&
 fn finish(words: &[&str]) -> Result<()> {
     let options = options(words, &[])?;
     options.only(&["--result", "--artifact", "--suggestions", "--memory"])?;
-    let id = match options.rest.as_slice() {
-        [id] => id.parse::<i64>().map_err(|_| format!("{id} isn't a run's number"))?,
-        [] => return Err("Say which run is done: roshi task done <run> --result <file>".into()),
-        [_, word, ..] => return Err(format!("roshi task done takes no {word}. See roshi help.")),
+    let (name, (workspace, id)) = match options.rest.as_slice() {
+        [name] => (*name, parse_run(name).ok_or_else(|| format!("{name} isn't a run's number"))?),
+        [] => return Err("Say which run is done: roshi routine done <run> --result <file>".into()),
+        [_, word, ..] => return Err(format!("roshi routine done takes no {word}. See roshi help.")),
     };
     let result = read(options.one("--result")?.ok_or("Hand in the result with --result <file>, or --result - to read it from standard input.")?)?;
     let artifacts = options
@@ -227,16 +264,16 @@ fn finish(words: &[&str]) -> Result<()> {
         None => vec![],
     };
     let memory = options.one("--memory")?.map(read).transpose()?;
-    let store = Store::open()?;
+    let store = Store::open(workspace)?;
     // Said plainly, since an agent that gets it wrong reads this.
     let before = store.run(id)?;
     if before.completed_at.is_some() {
-        return Err(format!("Run {id} is already done"));
+        return Err(format!("Run {name} is already done"));
     }
     let expired = now_ms() - before.started_at > store.settings()?.run_expiry_minutes * 60 * 1000;
     let run = store.complete_run(id, &result, &artifacts, &suggestions, memory.as_deref())?;
-    let mut done = format!("Run {} is done", run.id);
-    let counts: Vec<String> = [(run.artifacts.len(), "artifact"), (run.suggestions.len(), "suggested action item")]
+    let mut done = format!("Run {name} is done");
+    let counts: Vec<String> = [(run.artifacts.len(), "artifact"), (run.suggestions.len(), "suggested task")]
         .into_iter()
         .filter(|(n, _)| *n > 0)
         .map(|(n, what)| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
@@ -246,10 +283,10 @@ fn finish(words: &[&str]) -> Result<()> {
     }
     done += ".";
     if run.memory.is_some() {
-        done += " The task's next run gets the memory you left.";
+        done += " The routine's next run gets the memory you left.";
     }
     if expired {
-        done += " It had expired, so its task may have been handed out again meanwhile.";
+        done += " It had expired, so its routine may have been handed out again meanwhile.";
     }
     println!("{done}");
     Ok(())
@@ -257,13 +294,13 @@ fn finish(words: &[&str]) -> Result<()> {
 
 fn connected(words: &[&str]) -> Result<()> {
     let options = options(words, &[])?;
-    options.only(&["--pace"])?;
+    options.only(&["--pace", "--workspace"])?;
     if let Some(word) = options.rest.first() {
         return Err(format!("roshi agent connected takes no {word}. Put the pace in quotes, as in --pace \"every hour\"."));
     }
-    let pace = options.one("--pace")?.ok_or("Say how often you do a task, as in --pace \"every hour\".")?;
-    let agent = Store::open()?.connect_agent(pace)?;
-    println!("Roshi knows that you do a task {}.", agent.pace);
+    let pace = options.one("--pace")?.ok_or("Say how often you do a routine, as in --pace \"every hour\".")?;
+    let agent = Store::open(options.workspace()?)?.connect_agent(pace)?;
+    println!("Roshi knows that you do a routine {}.", agent.pace);
     Ok(())
 }
 
@@ -286,7 +323,7 @@ fn suggestions(text: &str) -> Result<Vec<NewSuggestion>> {
                 },
                 Some(other) => return Err(format!("{other} isn't a priority")),
             };
-            let title = text("title").ok_or("Each action item needs a title")?;
+            let title = text("title").ok_or("Each task needs a title")?;
             Ok(NewSuggestion { title, description: text("description").unwrap_or_default(), priority })
         })
         .collect()
@@ -317,7 +354,7 @@ mod tests {
             let task = store.save_task(None, space_id, None, "Chart", "", "Make a chart.").unwrap();
             let run = store.start_run(task.id, "model").unwrap();
             let (space, description, group) = whereabouts(&store, &task).unwrap();
-            brief(&task, &run, &space, &description, group.as_deref(), None)
+            brief(&task, &run_name(FIRST, run.id), &space, &description, group.as_deref(), None)
         };
         let text = read(space.id);
         assert!(text.contains("Problem space: Activation\n\nAbout the problem space:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
@@ -335,9 +372,11 @@ mod tests {
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
         let task = store.save_task(None, space, None, "Watch", "", "Watch ten.").unwrap();
         let run = store.start_run(task.id, "model").unwrap();
-        let text = brief(&task, &run, "A", "", None, None);
+        let text = brief(&task, &run_name(2, run.id), "A", "", None, None);
+        // As it has to be handed in, or the result would go to the first workspace.
+        assert!(text.starts_with("Run 2-1 of") && text.contains("roshi routine done 2-1 --result"), "{text}");
         assert!(!text.contains("earlier runs") && text.contains("--memory memory.md. If it needs nothing"), "{text}");
-        let text = brief(&task, &run, "A", "", None, Some("Watched: s1"));
+        let text = brief(&task, "2-1", "A", "", None, Some("Watched: s1"));
         assert!(text.contains("left for you:\nWatched: s1\n\nWhen it's done") && text.contains("It replaces the memory above"), "{text}");
         drop(store);
         let _ = std::fs::remove_file(&path);
@@ -352,8 +391,14 @@ mod tests {
         assert_eq!(run(&args(&["task", "next", "--help"])), Some(0));
         assert_eq!(run(&args(&["task", "done", "12", "-h"])), Some(0));
         assert_eq!(run(&args(&["task", "help"])), Some(0));
+        assert_eq!(run(&args(&["routine", "next", "--help"])), Some(0));
+        assert_eq!(run(&args(&["routine", "later"])), Some(2));
+        assert_eq!(run(&args(&["routine", "next"])), Some(1));
+        assert_eq!(run(&args(&["routine", "start", "12"])), Some(1));
+        assert_eq!(run(&args(&["routine", "done", "12"])), Some(1));
         assert_eq!(run(&args(&["task", "later"])), Some(2));
         assert_eq!(run(&args(&["task", "next"])), Some(1));
+        assert_eq!(run(&args(&["task", "start", "12"])), Some(1));
         assert_eq!(run(&args(&["task", "done", "12"])), Some(1));
     }
 }

@@ -39,16 +39,17 @@ export function SaveError() {
 const create: [string, [string[], string][]] = [
   "Create",
   [
-    [["T"], "New task"],
+    [["R"], "New routine"],
     [["G"], "New group"],
     [["S"], "New problem space"],
   ],
 ];
 
 const move: [string[], string][] = [
+  [["W"], "Workspaces"],
   [["B"], "Board"],
-  [["U"], "Due tasks"],
-  [["A"], "Action items"],
+  [["Q"], "Queue"],
+  [["T"], "Tasks"],
   [["]", "["], "Next or previous problem space"],
   [["1", "…", "9"], "Go to a problem space"],
   [["0"], "All problem spaces"],
@@ -81,7 +82,7 @@ const shortcuts: typeof create[] = [
     [
       [["P"], "Only problems"],
       [["F"], "Only findings"],
-      [["R"], "Resolved and dismissed"],
+      [["V"], "Resolved and dismissed"],
       [["L"], "Agent log"],
     ],
   ],
@@ -191,7 +192,7 @@ function PromptField({ text, onChange, onSave }: { text: string; onChange: (text
             if (document.activeElement !== e.currentTarget) stopWriting();
           }}
           onKeyDown={(e) => e.key === "Escape" && !e.nativeEvent.isComposing && stopWriting()}
-          placeholder="How should an agent do this task?"
+          placeholder="How should an agent do this routine?"
           className={cn(promptBox, "resize-none text-fg placeholder:text-fg-faint")}
         />
       ) : (

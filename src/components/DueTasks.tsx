@@ -1,5 +1,6 @@
-import { Bot, Compass, GripVertical, History, Scan } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { Bot, Check, Compass, GripVertical, History, Play, Scan } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { runPrompt } from "../lib/agent";
 import { cn, plural, runState, timeAgo } from "../lib/utils";
 import { focusedSpace, useStore } from "../store";
 import type { DueOrder, DueTask, Run, Task } from "../types";
@@ -15,17 +16,17 @@ const orders: [DueOrder, string, string][] = [
   [
     "smart",
     "Smart",
-    "Tasks whose runs led to action items lately come first, and the longer a task has waited, the higher it gets. Every fifth task explores the one that hasn't run in the longest time.",
+    "Routines whose runs led to tasks lately come first, and the longer a routine has waited, the higher it gets. Every fifth routine explores the one that hasn't run in the longest time.",
   ],
-  ["manual", "Manual", "In your own order. A task goes to the end when it runs."],
-  ["most-action-items", "Most action items", "Tasks whose runs led to the most action items first. The top one runs again as soon as it's done."],
-  ["least-run", "Least often run", "Tasks that ran least often first."],
-  ["most-run", "Most often run", "Tasks that ran most often first. The top one runs again as soon as it's done."],
+  ["manual", "Manual", "In your own order. A routine goes to the end when it runs."],
+  ["most-action-items", "Most tasks", "Routines whose runs led to the most tasks first. The top one runs again as soon as it's done."],
+  ["least-run", "Least often run", "Routines that ran least often first."],
+  ["most-run", "Most often run", "Routines that ran most often first. The top one runs again as soon as it's done."],
 ];
 
 const ago = (ms: number) => (timeAgo(ms) === "now" ? "just now" : `${timeAgo(ms)} ago`);
 /** How well a task did so far, as you judged it: "2 action items · 1 of 3 reports useful". */
-const record = (due: DueTask) => `${plural(due.actionItems, "action item")} · ${due.useful} of ${plural(due.reports, "report")} useful`;
+const record = (due: DueTask) => `${plural(due.actionItems, "task")} · ${due.useful} of ${plural(due.reports, "report")} useful`;
 const row = "mb-0.5 flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left";
 const rowLook = (selected: boolean) => (selected ? "bg-bg-active" : "hover:bg-bg-hover");
 
@@ -38,6 +39,7 @@ export function DueTasks() {
   const tasks = useStore((s) => s.tasks);
   const runs = useStore((s) => s.runs);
   const inFocus = useStore(focusedSpace);
+  const workspace = useStore((s) => s.workspace);
   const setOrder = useStore((s) => s.setDueOrder);
   const arrange = useStore((s) => s.arrangeDue);
   const list = useRef<HTMLOListElement>(null);
@@ -88,7 +90,7 @@ export function DueTasks() {
 
   return (
     <>
-      <ViewHeader title="Due tasks">
+      <ViewHeader title="Queue">
         <OpenRuns />
         <Button className="text-fg-subtle" onClick={() => set({ history: { taskId: null } })}>
           <History className="size-3.5" /> Run history
@@ -138,17 +140,17 @@ export function DueTasks() {
             {order && (
               <p className="max-w-[70ch] px-2.5 pb-2 text-[12px] leading-[18px] text-fg-subtle">
                 {orders.find(([value]) => value === order)![2]}
-                {order !== "manual" && " Drag a task to put them in your own order."}
+                {order !== "manual" && " Drag a routine to put them in your own order."}
               </p>
             )}
             {!due ? (
-              <p className="p-2.5 text-[13px] text-fg-subtle">Reading what's due…</p>
+              <p className="p-2.5 text-[13px] text-fg-subtle">Reading the queue…</p>
             ) : "error" in due ? (
               <p role="alert" className="p-2.5 text-[13px] break-words text-del">
                 {due.error}
               </p>
             ) : queue.length ? (
-              <ol ref={list} aria-label="Tasks with an agent prompt">
+              <ol ref={list} aria-label="Routines with an agent prompt">
                 {queue.map(({ due: one, index, task }, i) => {
                   const waiting = index >= slots;
                   return (
@@ -176,18 +178,18 @@ export function DueTasks() {
                 })}
               </ol>
             ) : (
-              <p className="p-2.5 text-[13px] text-fg-subtle">Nothing is due. A task is due while it has an agent prompt and no open run.</p>
+              <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has an agent prompt and no open run.</p>
             )}
           </section>
 
           <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
             {withoutPrompt > 0 && (
               <p className="mb-1.5">
-                {plural(withoutPrompt, "task")} without an agent prompt {withoutPrompt === 1 ? "is" : "are"} never due.
+                {plural(withoutPrompt, "routine")} without an agent prompt {withoutPrompt === 1 ? "is" : "are"} never in the queue.
               </p>
             )}
             <p>
-              Agents ask with <code className="font-mono text-fg-muted">roshi task next --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi task done &lt;run&gt;</code>.{" "}
+              Agents ask with <code className="font-mono text-fg-muted">roshi routine next{workspace !== "1" && ` --workspace ${workspace}`} --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi routine done &lt;run&gt;</code>.{" "}
               <code className="font-mono text-fg-muted">roshi help</code> says more.
             </p>
           </div>
@@ -203,6 +205,32 @@ export function DueTasks() {
   );
 }
 
+/** Runs a task now, wherever it is in line. Roshi can't start an agent, so it copies what to tell one. */
+function RunButton({ task, ...props }: { task: Task } & ComponentProps<typeof Button>) {
+  const workspace = useStore((s) => s.workspaces.find((w) => w.id === s.workspace));
+  const set = useStore((s) => s.set);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 4000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  if (!workspace) return null;
+  const copy = () =>
+    navigator.clipboard.writeText(runPrompt(workspace, task)).then(
+      () => setCopied(true),
+      (e) => set({ saveError: `The prompt wasn't copied: ${e}` }),
+    );
+  return (
+    <Tooltip label="Copies a prompt that runs this routine now. Paste it into a Claude Code session on this Mac.">
+      <Button aria-label={`Run “${task.title}”`} onClick={() => void copy()} {...props}>
+        {copied ? <Check className="size-3.5" /> : <Play className="size-3.5" />}
+        <span aria-live="polite">{copied ? "Copied" : "Run"}</span>
+      </Button>
+    </Tooltip>
+  );
+}
+
 /** How many runs are open of how many may be, and the way to change that. */
 function OpenRuns() {
   const settings = useStore((s) => s.settings);
@@ -210,7 +238,7 @@ function OpenRuns() {
   const set = useStore((s) => s.set);
   if (open === null) return null;
   return (
-    <Tooltip label={`A run is open while it's in progress and until you've reviewed it. At the limit, agents get no new task. Runs expire after ${expiryText(settings.runExpiryMinutes)}.`}>
+    <Tooltip label={`A run is open while it's in progress and until you've reviewed it. At the limit, agents get no new routine. Runs expire after ${expiryText(settings.runExpiryMinutes)}.`}>
       <Button className="text-fg-subtle" onClick={() => set({ settingsOf: "general" })}>
         {settings.runLimit <= 12 && (
           <span aria-hidden className="flex gap-[3px]">
@@ -278,15 +306,17 @@ function DueRow({
       <span className="min-w-0 flex-1">
         <span className={cn("mb-0.5 block text-[13px] leading-[18px] break-words", waiting ? "text-fg-muted" : "font-medium text-fg")}>{task.title}</span>
         <TaskPlace task={task} />
-        {due.reports > 0 && <span className="tabular mt-0.5 block text-[12px] leading-[18px] text-fg-subtle">{record(due)}</span>}
-      </span>
-      <span className="flex shrink-0 items-center gap-2 text-[12px] leading-[18px] text-fg-subtle">
-        {due.explores && (
-          <span className="flex items-center gap-1 rounded-full bg-accent-soft px-1.5 text-accent">
-            <Compass className="size-3" /> Explores
+        <span className="tabular mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12px] leading-[18px] text-fg-subtle">
+          {due.explores && (
+            <span className="flex items-center gap-1 rounded-full bg-accent-soft px-1.5 text-accent">
+              <Compass className="size-3" /> Explores
+            </span>
+          )}
+          <span>
+            {due.lastRunAt === null ? "Never run" : `Ran ${ago(due.lastRunAt)}`}
+            {due.reports > 0 && ` · ${record(due)}`}
           </span>
-        )}
-        {due.lastRunAt === null ? "Never run" : `ran ${ago(due.lastRunAt)}`}
+        </span>
       </span>
     </>
   );
@@ -300,10 +330,12 @@ function DueRow({
         aria-roledescription="draggable"
         {...handlers}
         onClick={(e) => endsDrag(e) || set({ dueAt: { taskId: task.id } })}
-        className={cn(row, "group/due", rowLook(selected), ghost && "opacity-40")}
+        className={cn(row, "group/due pr-24", rowLook(selected), ghost && "opacity-40")}
       >
         {text}
       </button>
+      {/* Beside the row and not in it, as that's a button too. */}
+      <RunButton task={task} variant="outline" className="absolute top-1.5 right-2 bg-bg" />
       {dropAfter && <span aria-hidden className="absolute right-2 -bottom-0.5 left-2 h-0.5 rounded-full bg-accent" />}
       {ghost && (
         <Ghost style={ghost} className={cn(row, "border bg-bg")}>
@@ -355,7 +387,7 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
   const why =
     index >= slots
       ? `Number ${index + 1} in line. It waits until fewer runs are open.`
-      : `Due now. ${index === 0 ? "The next agent that asks gets this task." : `An agent gets it after ${plural(index, "other")}.`}`;
+      : `In the queue. ${index === 0 ? "The next agent that asks gets this routine." : `An agent gets it after ${plural(index, "other")}.`}`;
   const title = "text-[13px] font-semibold text-fg";
   return (
     <>
@@ -383,7 +415,7 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
           </>
         )}
         <h3 className={cn(title, "mt-6 mb-1")}>Runs</h3>
-        {runs.length === 0 && <p className="text-[13px] text-fg-subtle">No agent has run this task yet.</p>}
+        {runs.length === 0 && <p className="text-[13px] text-fg-subtle">No agent has run this routine yet.</p>}
         {runs.map((run) => (
           <button key={run.id} type="button" onClick={() => set({ history: { taskId: task.id, runId: run.id } })} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-bg-hover">
             <RunIcon run={run} />
@@ -407,6 +439,7 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
             Do this next
           </Button>
         )}
+        <RunButton task={task} variant="primary" />
       </div>
     </>
   );

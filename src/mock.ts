@@ -3,8 +3,8 @@
  * tasks will report as they go (see `tick` in store.ts). Nothing here is measured.
  */
 import { runState } from "./lib/utils";
-import type { Board } from "./lib/api";
-import type { ActionItem, Area, Counts, Due, DueOrder, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team, TeamLabel } from "./types";
+import type { Board, Sample } from "./lib/api";
+import type { ActionItem, Area, Counts, Due, DueOrder, PickedBoard, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team, TeamLabel, Workspace } from "./types";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -578,7 +578,7 @@ export function exportBoard(name: string, now: Board): string {
   return link.download;
 }
 
-export async function pickBoard(now: Board): Promise<{ path: string; replacement: Replacement } | null> {
+export async function pickBoard(): Promise<PickedBoard | null> {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".roshi";
@@ -596,11 +596,78 @@ export async function pickBoard(now: Board): Promise<{ path: string; replacement
   } catch {
     throw `“${file.name}” isn't a board that this sample exported.`;
   }
-  return { path: file.name, replacement: preview(picked, now) };
+  return { path: file.name, name: picked.name, savedAt: picked.savedAt, counts: counts(picked.board) };
 }
+
+export const previewImport = (now: Board) => preview(picked!, now);
 
 export function importBoard(now: Board): Board {
   if (!picked) throw "No file was picked";
   keep(`Before importing “${picked.name}”`, true, now);
   return replaced(picked.board, now);
+}
+
+/** Stands in for workspace.rs. The board of the one that's open is in the store, and those of the others wait here. */
+interface Closed {
+  board: Sample;
+  dueOrder: DueOrder;
+  arranged: string[];
+  saved: typeof saved;
+}
+let names = [
+  { id: "1", name: "Online shop" },
+  { id: "2", name: "Mobile app" },
+];
+let named = names.length;
+const empty = (): Closed => ({ board: { spaces: [], areas: [], tasks: [], runs: [], actionItems: [], items: [], settings: { runLimit: 5, runExpiryMinutes: 240, agent: null } }, dueOrder: "smart", arranged: [], saved: [] });
+const closed: Record<string, Closed> = {
+  2: {
+    ...empty(),
+    board: {
+      ...empty().board,
+      spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green" }],
+      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", status: "new", done: 0, total: 0, unit: "", emits: [] })),
+      runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
+      settings: { runLimit: 2, runExpiryMinutes: 240, agent: { pace: "once a day", connectedAt: start - DAY } },
+    },
+  },
+};
+
+export const listWorkspaces = (): Workspace[] =>
+  names.map((w) => ({ ...w, toReview: closed[w.id]?.board.runs.filter((r) => runState(r, closed[w.id].board.settings.runExpiryMinutes) === "review").length ?? 0 }));
+
+export function saveWorkspace(id: string | null, name: string): Workspace {
+  if (id) names = names.map((w) => (w.id === id ? { id, name } : w));
+  else names = [...names, { id: (id = String(++named)), name }];
+  return { id, name, toReview: 0 };
+}
+
+export const closedBoard = (id: string): Board => (closed[id] ??= empty()).board;
+
+export function importElsewhere(id: string) {
+  const now = closedBoard(id);
+  const board = replaced(picked!.board, now);
+  const { name } = picked!;
+  if (now.spaces.length) closed[id].saved = [{ id: `rev${++savedCount}`, name: `Before importing “${name}”`, savedAt: Date.now(), automatic: true, board: copy(now) }, ...closed[id].saved];
+  closed[id].board = { ...board, items: items.filter((i) => board.areas.some((a) => a.id === i.areaId)) };
+}
+
+export function importWorkspace(name: string): Workspace {
+  const made = saveWorkspace(null, name);
+  importElsewhere(made.id);
+  return listWorkspaces().find((w) => w.id === made.id)!;
+}
+
+export function deleteWorkspace(id: string) {
+  names = names.filter((w) => w.id !== id);
+  delete closed[id];
+}
+
+export function openWorkspace(from: string, to: string, { spaces, areas, tasks, runs, actionItems, items, settings: s }: Sample): Sample {
+  closed[from] = { board: { spaces, areas, tasks, runs, actionItems, items, settings: { ...s } }, dueOrder, arranged, saved };
+  const next = closed[to] ?? empty();
+  delete closed[to];
+  ({ dueOrder, arranged, saved } = next);
+  Object.assign(settings, next.board.settings);
+  return next.board;
 }

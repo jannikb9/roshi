@@ -6,6 +6,7 @@ mod linear;
 mod menu;
 mod revision;
 mod webview;
+mod workspace;
 
 use tauri::Manager;
 
@@ -34,6 +35,10 @@ pub fn run() {
         })
         .register_asynchronous_uri_scheme_protocol(artifact::SCHEME, artifact::serve)
         .invoke_handler(tauri::generate_handler![
+            workspace::workspaces,
+            workspace::save_workspace,
+            workspace::delete_workspace,
+            workspace::import_workspace,
             board::load_board,
             board::save_space,
             board::delete_space,
@@ -64,6 +69,7 @@ pub fn run() {
             revision::restore_revision,
             revision::export_board,
             revision::pick_board,
+            revision::preview_import,
             revision::import_board,
             linear::linear_teams,
             linear::set_linear_team,

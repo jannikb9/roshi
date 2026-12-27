@@ -6,13 +6,13 @@ import { IconButton, RunnerIcon } from "./ui";
 
 /** What agents run to talk to Roshi. It's the app binary with a subcommand, as `piccolo` is. */
 const commands: [string, string][] = [
-  ["roshi task next --model <model>", "Starts a run of the due task on top and prints what to do."],
-  ["roshi progress 12/40", "Reports how far the task is."],
+  ["roshi routine next --model <model>", "Starts a run of the routine on top of the queue and prints what to do."],
+  ["roshi progress 12/40", "Reports how far the routine is."],
   ['roshi problem add --severity high --seen 9/31 "…"', "Reports a problem, with --evidence for each session, chart or step."],
   ['roshi finding add --stat "68%" "…"', "Reports a finding and its number."],
   ["roshi questions", "Lists what you asked about its items."],
   ["roshi reply <id> <answer>", "Answers in the item's thread."],
-  ["roshi task done <run> --result <file>", "Hands in the result, with any HTML pages and suggested action items."],
+  ["roshi routine done <run> --result <file>", "Hands in the result, with any HTML pages and suggested tasks."],
 ];
 
 /**

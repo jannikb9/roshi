@@ -8,6 +8,22 @@ export type Runner = "claude" | "haiku";
 
 export type Severity = "high" | "medium" | "low";
 
+/** A board of its own, with its tasks, runs, action items, limits and agent. Nothing in one refers to another. */
+export interface Workspace {
+  id: string;
+  name: string;
+  /** How many of its runs wait for you to review them. */
+  toReview: number;
+}
+
+/** A file picked to import, and what's in it. */
+export interface PickedBoard {
+  path: string;
+  name: string;
+  savedAt: number;
+  counts: Counts;
+}
+
 export interface Space {
   id: string;
   name: string;
@@ -33,6 +49,10 @@ export interface Emit {
   bump?: string;
 }
 
+/**
+ * What the app calls a routine: agents do it again and again. What the app calls a task is an
+ * `ActionItem`. Here, in the database and in exported boards they keep the names they had first.
+ */
 export interface Task {
   id: string;
   spaceId: string;

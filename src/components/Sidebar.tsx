@@ -7,6 +7,7 @@ import { isTauri } from "../lib/api";
 import type { Space, Task } from "../types";
 import { Nav, Scopes, SidebarFoot } from "./Nav";
 import { Section } from "./Section";
+import { WorkspaceMenu } from "./WorkspaceMenu";
 import { CheckBox, RunnerIcon, runnerName, GroupIcon, Tooltip, TooltipLine } from "./ui";
 
 /** Drawn in a plain browser only: in the app, macOS puts the real ones here. */
@@ -39,6 +40,7 @@ export function Sidebar() {
         {!isTauri && <TrafficLights />}
         <CreateMenu />
       </div>
+      <WorkspaceMenu />
       <Nav />
       {view !== "board" ? (
         <Scopes view={view} />
@@ -79,7 +81,7 @@ export function Sidebar() {
           <div className="mt-1.5 flex items-center gap-2">
             <RunnerIcon runner="haiku" />
             <span className="text-[12.5px] text-fg-muted">Haiku</span>
-            <span className="ml-auto">API · simple tasks, merging</span>
+            <span className="ml-auto">API · simple routines, merging</span>
           </div>
         </div>
       )}
@@ -95,7 +97,7 @@ function CreateMenu() {
   const createSpace = useStore((s) => s.createSpace);
   const [open, setOpen] = useState(false);
   const entries: [string, string, typeof Plus, () => Promise<void>][] = [
-    ["New task", "T", ListPlus, createTask],
+    ["New routine", "R", ListPlus, createTask],
     ["New group", "G", Layers, createArea],
     ["New problem space", "S", Scan, createSpace],
   ];
@@ -241,7 +243,7 @@ function SpaceSection({ space, index, filter }: { space: Space; index: number; f
               <GroupIcon group={area} className="size-3" />
               <span className="min-w-0 flex-1 truncate">{area.name}</span>
               <span className="hidden shrink-0 group-hover/area:flex">
-                <SmallButton label={`New task in ${area.name}`} onClick={() => void createTask(space.id, area.id)}>
+                <SmallButton label={`New routine in ${area.name}`} onClick={() => void createTask(space.id, area.id)}>
                   <Plus size={13} />
                 </SmallButton>
               </span>

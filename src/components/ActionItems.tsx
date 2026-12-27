@@ -39,9 +39,9 @@ export function ActionItems() {
 
   return (
     <>
-      <ViewHeader title="Action items">
+      <ViewHeader title="Tasks">
         <Button variant="primary" onClick={() => void s.createActionItem()}>
-          <Plus className="size-3.5" /> New action item
+          <Plus className="size-3.5" /> New task
         </Button>
       </ViewHeader>
       <div className="relative flex min-h-0 flex-1">
@@ -74,7 +74,7 @@ export function ActionItems() {
                 </section>
               ),
           )}
-          {!listed.length && !suggested.length && <p className="p-2.5 text-[13px] text-fg-subtle">Nothing to do. Agents suggest action items in their runs, and you can write your own.</p>}
+          {!listed.length && !suggested.length && <p className="p-2.5 text-[13px] text-fg-subtle">Nothing to do. Agents suggest tasks in their runs, and you can write your own.</p>}
         </div>
         <section aria-label="Details" className="flex min-w-0 flex-1 flex-col border-l border-border-subtle">
           {shown && <Detail key={shown.item.id} item={shown.item} source={shown.source} fresh={actionAt?.fresh && shown.item.id === actionAt.id} />}
@@ -135,7 +135,7 @@ function Row({ item, task, selected }: { item: ActionItem; task: Task | undefine
         <PriorityIcon priority={item.priority} className="mt-0.5" />
         <span className="min-w-0 flex-1">
           <span className={cn(rowTitle, item.doneAt ? "text-fg-subtle line-through" : "text-fg")}>{item.title}</span>
-          {task ? <TaskPlace task={task} /> : <span className="block text-[12px] text-fg-subtle">{item.suggestionId === null ? "Written by you" : "From a task that was deleted"}</span>}
+          {task ? <TaskPlace task={task} /> : <span className="block text-[12px] text-fg-subtle">{item.suggestionId === null ? "Written by you" : "From a routine that was deleted"}</span>}
         </span>
         {item.ticket && <span className="tabular shrink-0 text-[12px] leading-[18px] text-fg-subtle">{item.ticket.name}</span>}
       </button>
@@ -255,7 +255,7 @@ function Linear({ item }: { item: ActionItem }) {
     return (
       <div className="flex items-center gap-3">
         <span className={cn("min-w-0 flex-1 text-[12px] break-words", failed ? "text-del" : "text-fg-subtle")}>
-          {failed ? linear.error : connected ? "Pick the Linear team that your tickets go to." : "Connect Linear to turn action items into tickets."}
+          {failed ? linear.error : connected ? "Pick the Linear team that your tickets go to." : "Connect Linear to turn tasks into tickets."}
         </span>
         <Button variant="outline" className="shrink-0" onClick={() => set({ settingsOf: "integrations" })}>
           Open Settings

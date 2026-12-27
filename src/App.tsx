@@ -26,11 +26,14 @@ export default function App() {
   useDue();
   useShortcuts();
   const view = useStore((s) => s.view);
+  const workspace = useStore((s) => s.workspace);
+  const switching = useStore((s) => s.switching);
   const logOpen = useStore((s) => s.logOpen);
   const item = useStore((s) => (s.focus.type === "item" ? s.items.find((i) => i.id === (s.focus as { id: string }).id) : undefined));
   return (
     <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={200}>
-      <div className="flex h-full">
+      {/* Another workspace starts afresh: its problem spaces can have the same ids. */}
+      <div key={workspace} inert={switching} className="flex h-full">
         <Sidebar />
         <main className="relative flex min-w-0 flex-1 flex-col">
           {/* It stays there under the other views, so that it's still where you left it. */}
@@ -95,7 +98,11 @@ function stepRow(by: 1 | -1) {
 function useAgentChanges() {
   useEffect(() => {
     if (!isTauri) return;
-    const stops = [listen("board-changed", () => void useStore.getState().refreshRuns()), listen("open-settings", openSettings), listen("open-save", () => openRevisions("save")), listen("open-revisions", () => openRevisions("list"))];
+    const stops = [listen<number>("board-changed", ({ payload }) => {
+        const s = useStore.getState();
+        if (String(payload) === s.workspace) void s.refreshRuns();
+        void s.loadWorkspaces();
+      }), listen("open-settings", openSettings), listen("open-save", () => openRevisions("save")), listen("open-revisions", () => openRevisions("list"))];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
   }, []);
 }
@@ -103,15 +110,15 @@ function useAgentChanges() {
 /** In place of any other dialog, unless an agent prompt is being written. */
 function openSettings() {
   const s = useStore.getState();
-  if (s.promptOf || s.revisions) return;
-  s.set({ settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: false, history: null });
+  if (s.promptOf || s.revisions || s.switching) return;
+  s.set({ workspacesOpen: false, settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: false, history: null });
 }
 
 /** As `openSettings`. One that's open already stays: it may be asking or at work. */
 function openRevisions(which: "save" | "list") {
   const s = useStore.getState();
-  if (s.promptOf || s.revisions) return;
-  s.set({ revisions: which, settingsOf: null, shortcutsOpen: false, connectOpen: false, history: null });
+  if (s.promptOf || s.revisions || s.switching) return;
+  s.set({ workspacesOpen: false, revisions: which, settingsOf: null, shortcutsOpen: false, connectOpen: false, history: null });
 }
 
 /** Single keys, as in Piccolo: none while typing or with a dialog open, and none that something open has taken. */
@@ -128,7 +135,7 @@ function useShortcuts() {
         e.preventDefault();
         return openRevisions(e.shiftKey ? "list" : "save");
       }
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.shortcutsOpen || s.connectOpen || s.promptOf || s.history || s.settingsOf || s.revisions) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.switching || s.shortcutsOpen || s.connectOpen || s.promptOf || s.history || s.settingsOf || s.revisions) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;
@@ -144,7 +151,7 @@ function useShortcuts() {
         d: () => focused && s.settle(focused, "dismissed"),
         p: () => toggle("problem"),
         f: () => toggle("finding"),
-        r: () => s.set({ showResolved: !s.showResolved }),
+        v: () => s.set({ showResolved: !s.showResolved }),
         l: () => hasAgents && s.set({ logOpen: !s.logOpen }),
       };
       const list: typeof board = { j: () => stepRow(1), k: () => stepRow(-1) };
@@ -155,12 +162,13 @@ function useShortcuts() {
         "0": s.focusBoard,
         escape: s.stepOut,
         b: s.showBoard,
-        u: () => s.showDue(),
-        a: () => s.showActions(),
+        q: () => s.showDue(),
+        t: () => s.showActions(),
         h: () => s.set({ history: { taskId: null } }),
-        t: () => void s.createTask(),
+        r: () => void s.createTask(),
         g: () => void s.createArea(),
         s: () => void s.createSpace(),
+        w: () => s.set({ workspacesOpen: !s.workspacesOpen }),
         "?": () => s.set({ shortcutsOpen: true }),
       };
       const key = e.key.toLowerCase();

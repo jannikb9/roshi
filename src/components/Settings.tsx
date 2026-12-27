@@ -1,5 +1,6 @@
 import { Plug, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { scheduleId } from "../lib/agent";
 import { cn } from "../lib/utils";
 import { useStore } from "../store";
 import type { SettingsSection } from "../types";
@@ -14,7 +15,7 @@ const sections: [SettingsSection, string, typeof Plug][] = [
   ["integrations", "Integrations", Plug],
 ];
 
-/** What applies everywhere: how agents get tasks, and the services Roshi works with. */
+/** How agents get tasks in the workspace that's open, and the services Roshi works with. */
 export function Settings() {
   const section = useStore((s) => s.settingsOf);
   const set = useStore((s) => s.set);
@@ -54,22 +55,24 @@ function General() {
   const settings = useStore((s) => s.settings);
   const setRunLimit = useStore((s) => s.setRunLimit);
   const setRunExpiry = useStore((s) => s.setRunExpiry);
+  const workspace = useStore((s) => s.workspaces.find((w) => w.id === s.workspace)!);
   return (
     <section>
       <h3 className={heading}>Agents</h3>
+      <p className={note}>These are for the workspace “{workspace.name}”. Each has its own agent and limits.</p>
       <ScheduledAgent />
       <label className="mt-5 flex items-center gap-1.5 text-[13px] text-fg-muted">
         At most
         <NumberField label="Open runs at most" value={settings.runLimit} min={1} max={100} step={1} onSave={(n) => void setRunLimit(n)} />
         open runs
       </label>
-      <p className={note}>A run is open while it's in progress and until you've reviewed it. Agents get no task while this many are open, so that they don't do more than you can look at.</p>
+      <p className={note}>A run is open while it's in progress and until you've reviewed it. Agents get no routine while this many are open, so that they don't do more than you can look at.</p>
       <label className="mt-4 flex items-center gap-1.5 text-[13px] text-fg-muted">
         Runs expire after
         <NumberField label="Hours until a run expires" value={settings.runExpiryMinutes / 60} min={0.5} max={168} step={0.5} onSave={(h) => void setRunExpiry(Math.round(h * 60))} />
         hours
       </label>
-      <p className={note}>A run that isn't handed in within {expiryText(settings.runExpiryMinutes)} is given up on, and its task is due again. The agent can still hand it in.</p>
+      <p className={note}>A run that isn't handed in within {expiryText(settings.runExpiryMinutes)} is given up on, and its routine is back in the queue. The agent can still hand it in.</p>
     </section>
   );
 }
@@ -79,10 +82,11 @@ function ScheduledAgent() {
   const agent = useStore((s) => s.settings.agent);
   const set = useStore((s) => s.set);
   const forget = useStore((s) => s.forgetAgent);
+  const workspace = useStore((s) => s.workspace);
   if (!agent)
     return (
       <div className="mt-3 flex items-center gap-3">
-        <span className="text-[13px] text-fg-muted">No agent does tasks by itself</span>
+        <span className="text-[13px] text-fg-muted">No agent does routines by itself</span>
         <ConnectAgentButton className="ml-auto" />
       </div>
     );
@@ -91,14 +95,14 @@ function ScheduledAgent() {
       <div className="mt-3 flex items-center gap-2">
         <span className="mr-auto flex items-center gap-1.5 text-[13px] text-fg-muted">
           <span className="size-1.5 rounded-full bg-add" />
-          An agent does a task {agent.pace}
+          An agent does a routine {agent.pace}
         </span>
         <Button variant="outline" onClick={() => set({ connectOpen: true })}>
           Change
         </Button>
         <Button onClick={() => void forget()}>Disconnect</Button>
       </div>
-      <p className={note}>To stop it, delete the scheduled task “roshi-next-task” in Claude, then disconnect it here. Disconnecting alone doesn't stop it.</p>
+      <p className={note}>To stop it, delete the scheduled task “{scheduleId({ id: workspace })}” in Claude, then disconnect it here. Disconnecting alone doesn't stop it.</p>
     </>
   );
 }
@@ -191,7 +195,7 @@ function Integrations() {
         ) : (
           <p className="mt-4 text-[12px] text-fg-subtle">Roshi can't see any team in {linear.workspace}, so it can't create tickets there.</p>
         )}
-        <p className={note}>Action items can have this team's labels and those of the whole workspace, and their tickets get the same. To use another workspace, disconnect and connect again.</p>
+        <p className={note}>Tasks can have this team's labels and those of the whole Linear workspace, and their tickets get the same. All your Roshi workspaces use this connection, but each has its own team. To use another Linear workspace, disconnect and connect again.</p>
       </>
     );
   else
@@ -234,7 +238,7 @@ function Integrations() {
   return (
     <section>
       <h3 className={heading}>Linear</h3>
-      <p className={cn(note, "mb-3")}>Turns action items into Linear tickets. Roshi keeps your login or API key in your keychain, and uses only one of them.</p>
+      <p className={cn(note, "mb-3")}>Turns tasks into Linear tickets. Roshi keeps your login or API key in your keychain, and uses only one of them.</p>
       {body}
       {error && (
         <p role="alert" className="mt-2 text-[12px] break-words text-del">

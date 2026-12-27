@@ -1,7 +1,8 @@
 //! Turns action items into tickets in Linear. Roshi gets in with a login in the browser, or with a
-//! personal API key, and keeps either in the system's keychain.
+//! personal API key, and keeps either in the system's keychain, for all workspaces. Each of those
+//! has its own team that tickets go to.
 
-use crate::board::{db_path, now_ms, with_store, ActionItem, Label, Result, Store, Ticket};
+use crate::board::{data_dir, now_ms, with_store, ActionItem, Label, Result, Store, Ticket};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
@@ -77,8 +78,9 @@ fn oauth(path: &str) -> String {
 }
 
 /// The data the key goes with is part of its name, so that trying the app elsewhere doesn't touch the real one.
+/// All workspaces use the same one, under the name it had before there were any.
 fn key_entry() -> Result<keyring::Entry> {
-    keyring::Entry::new("Roshi: Linear API key", &db_path().to_string_lossy()).map_err(keychain)
+    keyring::Entry::new("Roshi: Linear API key", &data_dir().join("roshi.db").to_string_lossy()).map_err(keychain)
 }
 
 fn keychain(e: keyring::Error) -> String {
@@ -549,8 +551,8 @@ fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> R
 /// The teams a ticket can go to and the labels it can have, or nothing while Linear isn't connected. macOS may only ask for the
 /// keychain's password with `ask`.
 #[tauri::command]
-pub async fn linear_teams(ask: bool) -> Result<Option<Access>> {
-    with_store(move |s| match authorization(ask) {
+pub async fn linear_teams(workspace: i64, ask: bool) -> Result<Option<Access>> {
+    with_store(workspace, move |s| match authorization(ask) {
         Err(e) if e == LOCKED => Ok(Some(Access::Locked { locked: true })),
         Err(e) => Err(e),
         Ok(None) => Ok(None),
@@ -561,8 +563,8 @@ pub async fn linear_teams(ask: bool) -> Result<Option<Access>> {
 
 /// Picks the team that tickets go to from now on, and gives back what they can have there.
 #[tauri::command]
-pub async fn set_linear_team(id: String) -> Result<Connection> {
-    with_store(move |s| {
+pub async fn set_linear_team(workspace: i64, id: String) -> Result<Connection> {
+    with_store(workspace, move |s| {
         let (key, via) = authorization(false)?.ok_or("Linear isn't connected")?;
         s.set_setting(TEAM, &id)?;
         look(&s, &endpoint(), &key, via)
@@ -572,10 +574,10 @@ pub async fn set_linear_team(id: String) -> Result<Connection> {
 
 /// Logs in through the browser and keeps the login in place of an API key, then comes back to the front.
 #[tauri::command]
-pub async fn linear_login(app: AppHandle) -> Result<Connection> {
+pub async fn linear_login(workspace: i64, app: AppHandle) -> Result<Connection> {
     tauri::async_runtime::spawn_blocking(move || {
         let login = login(&oauth("authorize"), &oauth("token"), open_browser)?;
-        let connection = look(&Store::open()?, &endpoint(), &format!("Bearer {}", login.access), "login")?;
+        let connection = look(&Store::open(workspace)?, &endpoint(), &format!("Bearer {}", login.access), "login")?;
         end_login();
         keep(Credential::Login(login))?;
         if let Some(window) = app.get_webview_window("main") {
@@ -595,8 +597,8 @@ pub fn linear_login_cancel() {
 
 /// Keeps an API key in place of a login, if Linear accepts it.
 #[tauri::command]
-pub async fn linear_connect(key: String) -> Result<Connection> {
-    with_store(move |s| {
+pub async fn linear_connect(workspace: i64, key: String) -> Result<Connection> {
+    with_store(workspace, move |s| {
         let key = key.trim();
         let connection = look(&s, &endpoint(), key, "key")?;
         end_login();
@@ -609,8 +611,8 @@ pub async fn linear_connect(key: String) -> Result<Connection> {
 /// A login is also ended in Linear, as far as it can be reached. An API key stays until it's deleted there.
 /// Gives back `false`, and leaves it connected, if macOS has to ask first or got a no.
 #[tauri::command]
-pub async fn linear_disconnect(ask: bool) -> Result<bool> {
-    with_store(move |_| {
+pub async fn linear_disconnect(workspace: i64, ask: bool) -> Result<bool> {
+    with_store(workspace, move |_| {
         match read(ask) {
             Err(e) if e == LOCKED => return Ok(false),
             read => read?,
@@ -629,14 +631,14 @@ pub async fn linear_disconnect(ask: bool) -> Result<bool> {
 }
 
 #[tauri::command]
-pub async fn create_ticket(id: i64, team_id: String) -> Result<ActionItem> {
-    with_store(move |s| create(&s, &endpoint(), &authorization(false)?.ok_or("Linear isn't connected")?.0, id, &team_id)).await
+pub async fn create_ticket(workspace: i64, id: i64, team_id: String) -> Result<ActionItem> {
+    with_store(workspace, move |s| create(&s, &endpoint(), &authorization(false)?.ok_or("Linear isn't connected")?.0, id, &team_id)).await
 }
 
 /// Opens an action item's ticket in the browser, or in Linear's app if that takes its links.
 #[tauri::command]
-pub async fn open_ticket(id: i64) -> Result<()> {
-    with_store(move |s| {
+pub async fn open_ticket(workspace: i64, id: i64) -> Result<()> {
+    with_store(workspace, move |s| {
         let ticket = s.action_item(id)?.ticket.ok_or("It has no ticket in Linear")?;
         if !ticket.url.starts_with(WEB) {
             return Err(format!("{} isn't in Linear", ticket.url));

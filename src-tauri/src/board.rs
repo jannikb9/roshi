@@ -1,9 +1,10 @@
 //! What's on the board: problem spaces, the groups in them, and the tasks in both. They live in a
-//! SQLite database in the app's data folder. A task always belongs to a problem space; its group
+//! SQLite database in the app's data folder, one for each workspace (see workspace.rs). A task always belongs to a problem space; its group
 //! is optional, so tasks can be written down first and grouped later. Each time a task is done is a
 //! run, and the runs are its history. A run can suggest action items, which become real ones once
 //! they're added to the list.
 
+use crate::workspace::Workspaces;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -12,12 +13,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Must match `identifier` in tauri.conf.json: the database sits in the app's data folder.
 const APP_IDENTIFIER: &str = "dev.jb.roshi";
-const DB_FILE: &str = "roshi.db";
 
 /// How long a task's memory may be. Every run reads all of it, and agents' tools cut off long output.
 pub const MEMORY_LIMIT: usize = 20_000;
 
-const GONE: &str = "That action item is gone";
+const GONE: &str = "That task is gone";
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -216,11 +216,10 @@ pub(crate) fn sql<T>(result: rusqlite::Result<T>) -> Result<T> {
 
 /// Where the app keeps its data. `ROSHI_DATA_DIR` moves it, to try the app without touching the
 /// real data.
-pub fn db_path() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     std::env::var_os("ROSHI_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::data_dir().unwrap_or_else(std::env::temp_dir).join(APP_IDENTIFIER))
-        .join(DB_FILE)
 }
 
 /// `text` without surrounding blanks, which can't be all there is to it.
@@ -317,7 +316,7 @@ pub(crate) fn begin_run(conn: &Connection, task_id: i64, model: &str) -> Result<
         params![task_id, model, now_ms(), LAST_RUN],
         run_from_row,
     );
-    let run = sql(started.optional())?.ok_or("That task is gone")?;
+    let run = sql(started.optional())?.ok_or("That routine is gone")?;
     sql(conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![LAST_RUN, run.id.to_string()]))?;
     sql(conn.execute(&format!("UPDATE tasks SET due_position = {LAST} WHERE id = ?1"), [task_id]))?;
     Ok(run)
@@ -338,8 +337,8 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open() -> Result<Self> {
-        Self::open_at(&db_path())
+    pub fn open(workspace: i64) -> Result<Self> {
+        Workspaces::open()?.store(workspace)
     }
 
     pub fn open_at(path: &Path) -> Result<Self> {
@@ -504,7 +503,7 @@ impl Store {
 
     /// Creates a task, or changes or moves the one with `id`.
     pub fn save_task(&self, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: &str, notes: &str, agent_prompt: &str) -> Result<Task> {
-        let (title, notes, agent_prompt) = (required(title, "The task")?, notes.trim(), agent_prompt.trim());
+        let (title, notes, agent_prompt) = (required(title, "The routine")?, notes.trim(), agent_prompt.trim());
         if let Some(group) = group_id {
             let of: Option<i64> =
                 sql(self.conn.query_row("SELECT space_id FROM task_groups WHERE id = ?1", [group], |r| r.get(0)).optional())?;
@@ -528,7 +527,7 @@ impl Store {
                 task_from_row,
             ),
         };
-        sql(saved.optional())?.ok_or_else(|| "That task is gone".into())
+        sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
     }
 
     /// Starts a run of a task by `model`. Among the due tasks in your own order, it then comes last, as
@@ -580,7 +579,7 @@ impl Store {
         for new in suggestions {
             run.suggestions.push(sql(tx.query_row(
                 "INSERT INTO suggestions (run_id, title, description, priority) VALUES (?1, ?2, ?3, ?4) RETURNING *",
-                params![id, required(&new.title, "An action item's title")?, new.description.trim(), priority(new.priority)?],
+                params![id, required(&new.title, "A task's title")?, new.description.trim(), priority(new.priority)?],
                 suggestion_from_row,
             ))?);
         }
@@ -605,6 +604,11 @@ impl Store {
         let mut stmt = sql(self.conn.prepare("SELECT * FROM suggestions WHERE run_id = ?1 ORDER BY id"))?;
         run.suggestions = sql(sql(stmt.query_map([id], suggestion_from_row))?.collect())?;
         Ok(run)
+    }
+
+    /// How many runs were handed in and not yet reviewed.
+    pub fn to_review(&self) -> Result<i64> {
+        sql(self.conn.query_row("SELECT COUNT(*) FROM runs WHERE completed_at IS NOT NULL AND reviewed_at IS NULL", [], |r| r.get(0)))
     }
 
     /// Marks what came out of a run as useful, or not. A run in progress has nothing to judge yet.
@@ -650,7 +654,7 @@ impl Store {
             params![id, now_ms()],
             action_item_from_row,
         );
-        sql(added.optional())?.ok_or_else(|| "That suggestion is gone or already an action item".into())
+        sql(added.optional())?.ok_or_else(|| "That suggestion is gone or already a task".into())
     }
 
     pub fn set_action_item_done(&self, id: i64, done: bool) -> Result<ActionItem> {
@@ -707,119 +711,131 @@ impl Store {
 // ---------------------------------------------------------------------------------------------
 // Tauri commands
 
-/// Tells the app when its data changes from outside, as when an agent hands in a run with `roshi`.
-/// The app's own changes count too, which only makes it read again what it has.
+/// Tells the app when a workspace's data changes from outside, as when an agent hands in a run with
+/// `roshi`, and which one's. The app's own changes count too, which only makes it read again what it has.
 pub fn watch(app: tauri::AppHandle) {
     use tauri::Emitter;
     std::thread::spawn(move || {
-        let Ok(store) = Store::open() else { return };
+        let Ok(workspaces) = Workspaces::open() else { return };
         // It changes when another connection writes.
-        let version = || store.conn.pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0)).ok();
-        let mut seen = version();
+        let version = |store: &Store| store.conn.pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0)).ok();
+        let mut watched: HashMap<i64, (Store, Option<i64>)> = HashMap::new();
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let now = version();
-            if now != seen {
-                seen = now;
-                let _ = app.emit("board-changed", ());
+            if let Ok(ids) = workspaces.ids() {
+                watched.retain(|id, _| ids.contains(id));
+                for id in ids {
+                    if let Some((store, seen)) = watched.get_mut(&id) {
+                        let now = version(store);
+                        if now != *seen {
+                            *seen = now;
+                            let _ = app.emit("board-changed", id);
+                        }
+                    } else if let Ok(store) = workspaces.store(id) {
+                        let seen = version(&store);
+                        watched.insert(id, (store, seen));
+                    }
+                }
             }
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
     });
 }
 
-/// Runs database work off the main thread.
-pub async fn with_store<T: Send + 'static>(f: impl FnOnce(Store) -> Result<T> + Send + 'static) -> Result<T> {
-    tauri::async_runtime::spawn_blocking(move || f(Store::open()?)).await.map_err(|e| e.to_string())?
+/// Runs work on a workspace's database off the main thread.
+pub async fn with_store<T: Send + 'static>(workspace: i64, f: impl FnOnce(Store) -> Result<T> + Send + 'static) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(move || f(Store::open(workspace)?)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn load_board() -> Result<Board> {
-    with_store(|s| s.board()).await
+pub async fn load_board(workspace: i64) -> Result<Board> {
+    with_store(workspace, |s| s.board()).await
 }
 
 #[tauri::command]
-pub async fn save_space(id: Option<i64>, name: String, question: String, color: String) -> Result<Space> {
-    with_store(move |s| s.save_space(id, &name, &question, &color)).await
+pub async fn save_space(workspace: i64, id: Option<i64>, name: String, question: String, color: String) -> Result<Space> {
+    with_store(workspace, move |s| s.save_space(id, &name, &question, &color)).await
 }
 
 #[tauri::command]
-pub async fn delete_space(id: i64) -> Result<()> {
-    with_store(move |s| s.delete_space(id)).await
+pub async fn delete_space(workspace: i64, id: i64) -> Result<()> {
+    with_store(workspace, move |s| s.delete_space(id)).await
 }
 
 #[tauri::command]
-pub async fn save_group(id: Option<i64>, space_id: i64, name: String, icon: String, color: String) -> Result<Group> {
-    with_store(move |s| s.save_group(id, space_id, &name, &icon, &color)).await
+pub async fn save_group(workspace: i64, id: Option<i64>, space_id: i64, name: String, icon: String, color: String) -> Result<Group> {
+    with_store(workspace, move |s| s.save_group(id, space_id, &name, &icon, &color)).await
 }
 
 #[tauri::command]
-pub async fn move_group(id: i64, space_id: i64, before: Option<i64>) -> Result<()> {
-    with_store(move |s| s.move_group(id, space_id, before)).await
+pub async fn move_group(workspace: i64, id: i64, space_id: i64, before: Option<i64>) -> Result<()> {
+    with_store(workspace, move |s| s.move_group(id, space_id, before)).await
 }
 
 #[tauri::command]
-pub async fn delete_group(id: i64) -> Result<()> {
-    with_store(move |s| s.delete_group(id)).await
+pub async fn delete_group(workspace: i64, id: i64) -> Result<()> {
+    with_store(workspace, move |s| s.delete_group(id)).await
 }
 
 #[tauri::command]
-pub async fn save_task(id: Option<i64>, space_id: i64, group_id: Option<i64>, title: String, notes: String, agent_prompt: String) -> Result<Task> {
-    with_store(move |s| s.save_task(id, space_id, group_id, &title, &notes, &agent_prompt)).await
+pub async fn save_task(workspace: i64, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: String, notes: String, agent_prompt: String) -> Result<Task> {
+    with_store(workspace, move |s| s.save_task(id, space_id, group_id, &title, &notes, &agent_prompt)).await
 }
 
 #[tauri::command]
-pub async fn delete_task(id: i64) -> Result<()> {
-    with_store(move |s| s.delete_task(id)).await
+pub async fn delete_task(workspace: i64, id: i64) -> Result<()> {
+    with_store(workspace, move |s| s.delete_task(id)).await
 }
 
 #[tauri::command]
-pub async fn start_run(task_id: i64, model: String) -> Result<Run> {
-    with_store(move |s| s.start_run(task_id, &model)).await
+pub async fn start_run(workspace: i64, task_id: i64, model: String) -> Result<Run> {
+    with_store(workspace, move |s| s.start_run(task_id, &model)).await
 }
 
 #[tauri::command]
-pub async fn complete_run(id: i64, result: String, artifacts: Vec<Artifact>, suggestions: Vec<NewSuggestion>, memory: Option<String>) -> Result<Run> {
-    with_store(move |s| s.complete_run(id, &result, &artifacts, &suggestions, memory.as_deref())).await
+pub async fn complete_run(workspace: i64, id: i64, result: String, artifacts: Vec<Artifact>, suggestions: Vec<NewSuggestion>, memory: Option<String>) -> Result<Run> {
+    with_store(workspace, move |s| s.complete_run(id, &result, &artifacts, &suggestions, memory.as_deref())).await
 }
 
 #[tauri::command]
-pub async fn set_run_reviewed(id: i64, reviewed: bool) -> Result<Run> {
-    with_store(move |s| s.set_run_reviewed(id, reviewed)).await
+pub async fn set_run_reviewed(workspace: i64, id: i64, reviewed: bool) -> Result<Run> {
+    with_store(workspace, move |s| s.set_run_reviewed(id, reviewed)).await
 }
 
 #[tauri::command]
-pub async fn set_run_useful(id: i64, useful: bool) -> Result<()> {
-    with_store(move |s| s.set_run_useful(id, useful)).await
+pub async fn set_run_useful(workspace: i64, id: i64, useful: bool) -> Result<()> {
+    with_store(workspace, move |s| s.set_run_useful(id, useful)).await
 }
 
 #[tauri::command]
-pub async fn save_action_item(id: Option<i64>, title: String, description: String, priority: i64) -> Result<ActionItem> {
-    with_store(move |s| s.save_action_item(id, &title, &description, priority)).await
+pub async fn save_action_item(workspace: i64, id: Option<i64>, title: String, description: String, priority: i64) -> Result<ActionItem> {
+    with_store(workspace, move |s| s.save_action_item(id, &title, &description, priority)).await
 }
 
 #[tauri::command]
-pub async fn add_suggestion(id: i64) -> Result<ActionItem> {
-    with_store(move |s| s.add_suggestion(id)).await
+pub async fn add_suggestion(workspace: i64, id: i64) -> Result<ActionItem> {
+    with_store(workspace, move |s| s.add_suggestion(id)).await
 }
 
 #[tauri::command]
-pub async fn set_action_item_done(id: i64, done: bool) -> Result<ActionItem> {
-    with_store(move |s| s.set_action_item_done(id, done)).await
+pub async fn set_action_item_done(workspace: i64, id: i64, done: bool) -> Result<ActionItem> {
+    with_store(workspace, move |s| s.set_action_item_done(id, done)).await
 }
 
 #[tauri::command]
-pub async fn set_action_item_labels(id: i64, labels: Vec<Label>) -> Result<ActionItem> {
-    with_store(move |s| s.set_action_item_labels(id, &labels)).await
+pub async fn set_action_item_labels(workspace: i64, id: i64, labels: Vec<Label>) -> Result<ActionItem> {
+    with_store(workspace, move |s| s.set_action_item_labels(id, &labels)).await
 }
 
 #[tauri::command]
-pub async fn delete_action_item(id: i64) -> Result<()> {
-    with_store(move |s| s.delete_action_item(id)).await
+pub async fn delete_action_item(workspace: i64, id: i64) -> Result<()> {
+    with_store(workspace, move |s| s.delete_action_item(id)).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DB_FILE: &str = "roshi.db";
 
     fn fixture(name: &str) -> (PathBuf, Store) {
         let dir = std::env::temp_dir().join(format!("roshi-{name}-{}", std::process::id()));

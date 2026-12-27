@@ -1,9 +1,13 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, Label, Due, DueOrder, DueTask, Replacement, Revision, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked } from "../types";
+import type { ActionItem, Area, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Workspace } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
+
+/** The workspace that's open, which is the one that commands are about. */
+let workspace = "1";
+const invoke = <T,>(command: string, args?: Record<string, unknown>) => invokeAny<T>(command, { workspace: Number(workspace), ...args });
 
 /** Rows as the backend has them: ids are numbers there, and text here. */
 interface Rows {
@@ -70,14 +74,41 @@ export interface Board {
   settings: Settings;
 }
 
+/** A board with the sample's problems and findings, which the app has none of. */
+export type Sample = Board & { items: Item[] };
+
 /**
  * Backend commands. In a plain browser (UI development) they work on sample data, which lasts until
  * the page reloads. Saving with an `id` of `null` creates.
  */
 export const api = {
-  loadBoard: async (): Promise<Board> => {
+  workspaces: async (): Promise<Workspace[]> =>
+    isTauri ? (await invoke<(Omit<Workspace, "id"> & { id: number })[]>("workspaces")).map((w) => ({ ...w, id: String(w.id) })) : mock.listWorkspaces(),
+
+  saveWorkspace: async (id: string | null, name: string): Promise<Workspace> => {
+    if (!isTauri) return mock.saveWorkspace(id, name);
+    const saved = await invoke<Omit<Workspace, "id"> & { id: number }>("save_workspace", { id: num(id), name });
+    return { ...saved, id: String(saved.id) };
+  },
+
+  /** With everything in it. */
+  deleteWorkspace: async (id: string): Promise<void> => (isTauri ? invoke("delete_workspace", { id: num(id) }) : mock.deleteWorkspace(id)),
+
+  /** Reads another workspace's board. From then on, all of this is about that one. */
+  openWorkspace: async (id: string, sample: Sample): Promise<Sample> => {
+    if (!isTauri) {
+      const board = mock.openWorkspace(workspace, id, sample);
+      workspace = id;
+      return board;
+    }
+    const board = await api.loadBoard(id);
+    workspace = id;
+    return { ...board, items: [] };
+  },
+
+  loadBoard: async (of = workspace): Promise<Board> => {
     if (!isTauri) return { spaces: mock.spaces, areas: mock.areas, tasks: mock.tasks, runs: mock.runs, actionItems: mock.actionItems, settings: mock.settings };
-    const rows = await invoke<Rows>("load_board");
+    const rows = await invoke<Rows>("load_board", { workspace: Number(of) });
     return { spaces: rows.spaces.map(toSpace), areas: rows.groups.map(toArea), tasks: rows.tasks.map(toTask), runs: rows.runs.map(toRun), actionItems: rows.actionItems.map(toActionItem), settings: rows.settings };
   },
 
@@ -219,16 +250,30 @@ export const api = {
   /** Asks where to, and says what the file is called, or `null` if that was cancelled. */
   exportBoard: async (name: string, sample: Board): Promise<string | null> => (isTauri ? invoke("export_board", { name }) : mock.exportBoard(name, sample)),
 
-  /** Asks for a file and says what importing it would do, or `null` if that was cancelled. */
-  pickBoard: async (sample: Board): Promise<{ path: string; replacement: Replacement } | null> => (isTauri ? invoke("pick_board") : mock.pickBoard(sample)),
+  /** Asks for a file and says what's in it, or `null` if that was cancelled. */
+  pickBoard: async (): Promise<PickedBoard | null> => (isTauri ? invoke("pick_board") : mock.pickBoard()),
 
+  /** What importing a file into a workspace would do, whether it's the one that's open or not. */
+  previewImport: async (into: string, path: string, sample: Board): Promise<Replacement> =>
+    isTauri ? invoke("preview_import", { workspace: Number(into), path }) : mock.previewImport(into === workspace ? sample : mock.closedBoard(into)),
+
+  /** Gives back the board there is from then on in the workspace that's open. */
   importBoard: async (path: string, sample: Board): Promise<Board> => {
     if (!isTauri) return mock.importBoard(sample);
     await invoke("import_board", { path });
     return api.loadBoard();
   },
 
+  /** Puts a file in place of the board of a workspace that isn't open. */
+  importElsewhere: async (into: string, path: string): Promise<void> => (isTauri ? invoke("import_board", { workspace: Number(into), path }) : mock.importElsewhere(into)),
+
+  importWorkspace: async (name: string, path: string): Promise<Workspace> => {
+    if (!isTauri) return mock.importWorkspace(name);
+    const made = await invoke<Omit<Workspace, "id"> & { id: number }>("import_workspace", { name, path });
+    return { ...made, id: String(made.id) };
+  },
+
   /** Where a frame gets one of a run's artifacts. In the app that's artifact.rs, where a run's files are next to each other. */
   artifactUrl: (runId: string, name: string): string =>
-    isTauri ? `${convertFileSrc("", "artifact")}${runId}/${encodeURIComponent(name)}` : `data:text/html;charset=utf-8,${encodeURIComponent(mock.artifacts[name] ?? "")}`,
+    isTauri ? `${convertFileSrc("", "artifact")}${workspace}/${runId}/${encodeURIComponent(name)}` : `data:text/html;charset=utf-8,${encodeURIComponent(mock.artifacts[name] ?? "")}`,
 };

@@ -75,7 +75,7 @@ function AgentControls() {
           </Tooltip>
         ))}
       </div>
-      <Tooltip label={<TooltipLine shortcut="R">Show what you resolved or dismissed</TooltipLine>}>
+      <Tooltip label={<TooltipLine shortcut="V">Show what you resolved or dismissed</TooltipLine>}>
         <button type="button" role="checkbox" aria-checked={s.showResolved} onClick={() => s.set({ showResolved: !s.showResolved })} className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-fg-subtle hover:text-fg">
           <CheckBox checked={s.showResolved} />
           Resolved
@@ -110,7 +110,7 @@ function Budget() {
   const full = open >= limit;
   const queued = tasks.filter((t) => t.status === "queued").length;
   const running = tasks.filter((t) => t.status === "running").length;
-  const status = paused ? "Agents paused" : full && queued ? `${plural(queued, "task")} held` : running ? `${running} running · ${queued} waiting` : queued ? `${queued} waiting` : "All tasks done";
+  const status = paused ? "Agents paused" : full && queued ? `${plural(queued, "routine")} held` : running ? `${running} running · ${queued} waiting` : queued ? `${queued} waiting` : "All routines done";
 
   return (
     <Popover.Root>
@@ -132,7 +132,7 @@ function Budget() {
         <Popover.Content align="end" sideOffset={8} className="z-40 w-80 rounded-lg border border-border bg-bg-raised p-4 text-[12px] shadow-xl shadow-black/30">
           <div className="text-[13px] font-semibold text-fg">Unresolved limit</div>
           <p className="mt-1 text-fg-subtle">
-            Agents take a new task only while fewer than {limit} problems and findings are unresolved. A running task finishes, so the count can pass the limit by what it still reports.
+            Agents take a new routine only while fewer than {limit} problems and findings are unresolved. A running routine finishes, so the count can pass the limit by what it still reports.
           </p>
           <div className="mt-3 flex items-center gap-2">
             <div className="flex h-8 items-center rounded-md border border-border">

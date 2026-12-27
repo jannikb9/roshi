@@ -1,4 +1,5 @@
-//! Serves the files that runs made to the frame that shows them, at `artifact://localhost/<run>/<name>`.
+//! Serves the files that runs made to the frame that shows them, at
+//! `artifact://localhost/<workspace>/<run>/<name>`.
 //! The files of one run are next to each other, so the pages of a small website can link to each other.
 //!
 //! An agent wrote them, so they're not trusted: they can run their own scripts, but as a page of no
@@ -16,7 +17,7 @@ pub fn serve<R: Runtime>(_: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, 
     tauri::async_runtime::spawn_blocking(move || responder.respond(respond(request.uri().path(), Store::open)));
 }
 
-fn respond(path: &str, open: impl FnOnce() -> Result<Store>) -> Response<Vec<u8>> {
+fn respond(path: &str, open: impl FnOnce(i64) -> Result<Store>) -> Response<Vec<u8>> {
     let (status, body) = match find(path, open) {
         Ok(Some(html)) => (StatusCode::OK, html),
         Ok(None) => (StatusCode::NOT_FOUND, "This run has no such file.".into()),
@@ -31,10 +32,11 @@ fn respond(path: &str, open: impl FnOnce() -> Result<Store>) -> Response<Vec<u8>
     response
 }
 
-fn find(path: &str, open: impl FnOnce() -> Result<Store>) -> Result<Option<String>> {
-    let Some((run, name)) = path.trim_start_matches('/').split_once('/') else { return Ok(None) };
-    let (Ok(run), Ok(name)) = (run.parse(), percent_decode_str(name).decode_utf8()) else { return Ok(None) };
-    open()?.artifact(run, &name)
+fn find(path: &str, open: impl FnOnce(i64) -> Result<Store>) -> Result<Option<String>> {
+    let mut parts = path.trim_start_matches('/').splitn(3, '/');
+    let (Some(workspace), Some(run), Some(name)) = (parts.next(), parts.next(), parts.next()) else { return Ok(None) };
+    let (Ok(workspace), Ok(run), Ok(name)) = (workspace.parse(), run.parse(), percent_decode_str(name).decode_utf8()) else { return Ok(None) };
+    open(workspace)?.artifact(run, &name)
 }
 
 #[cfg(test)]
@@ -53,11 +55,11 @@ mod tests {
         let run = store.start_run(task, "claude-opus-5-5").unwrap().id;
         store.complete_run(run, "Done", &[Artifact { name: "Für dich.html".into(), content: "<h1>Hi</h1>".into() }], &[], None).unwrap();
 
-        let get = |path: &str| respond(path, || Store::open_at(&db));
-        let found = get(&format!("/{run}/F%C3%BCr%20dich.html"));
+        let get = |path: &str| respond(path, |workspace| if workspace == 2 { Store::open_at(&db) } else { Err("Another one".into()) });
+        let found = get(&format!("/2/{run}/F%C3%BCr%20dich.html"));
         assert_eq!((found.status(), found.body().as_slice()), (StatusCode::OK, "<h1>Hi</h1>".as_bytes()));
         assert_eq!(found.headers()[header::CONTENT_SECURITY_POLICY], "sandbox allow-scripts");
-        for path in ["/", "/x/y.html", "/999/index.html", &format!("/{run}/index.html"), &format!("/{run}")] {
+        for path in ["/", "/2/x/y.html", "/2/999/index.html", &format!("/2/{run}/index.html"), &format!("/2/{run}"), &format!("/{run}")] {
             assert_eq!(get(path).status(), StatusCode::NOT_FOUND, "{path}");
         }
         std::fs::remove_dir_all(&dir).unwrap();

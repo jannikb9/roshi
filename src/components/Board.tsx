@@ -241,7 +241,7 @@ export function Board() {
 
       {(loadError || (loaded && !spaces.length)) && (
         <div data-controls className="absolute inset-0 grid place-content-center justify-items-center gap-3 text-center">
-          <p className={cn("max-w-80 text-[13px]", loadError ? "text-del" : "text-fg-subtle")}>{loadError ?? "A problem space holds the tasks about one question. Create the first to start the board."}</p>
+          <p className={cn("max-w-80 text-[13px]", loadError ? "text-del" : "text-fg-subtle")}>{loadError ?? "A problem space holds the routines about one question. Create the first to start the board."}</p>
           {!loadError && (
             <Button variant="primary" onClick={() => void createSpace()}>
               New problem space
@@ -299,7 +299,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
       )}
     >
       <SpaceLabel space={space} index={index} focused={focused} groups={lanes.length} tasks={mine.length}>
-        {open.length === 0 ? plural(mine.length, "task") : `${plural(problems, "problem")} · ${plural(open.length - problems, "finding")}`}
+        {open.length === 0 ? plural(mine.length, "routine") : `${plural(problems, "problem")} · ${plural(open.length - problems, "finding")}`}
       </SpaceLabel>
       <Description space={space} />
       {/* The columns are all as tall as the longest, so a task can be dropped anywhere below a short one. */}
@@ -310,7 +310,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
             {lanes.length > 0 && (
               <div className="flex h-5 items-center">
                 <span className={cn(heading, "flex-1 text-fg-faint")}>No group</span>
-                <AddHere label="New task in no group" onClick={() => void createTask(space.id)} />
+                <AddHere label="New routine in no group" onClick={() => void createTask(space.id)} />
               </div>
             )}
             {ungrouped.map((task) => (
@@ -319,7 +319,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
             {!mine.length && !lanes.length && (
               <div className="flex gap-1">
                 <Button data-card className="-ml-1.5 text-fg-subtle" onClick={() => void createTask(space.id)}>
-                  <ListPlus className="size-3.5" /> New task
+                  <ListPlus className="size-3.5" /> New routine
                 </Button>
                 <Button data-card className="text-fg-subtle" onClick={() => void createArea(space.id)}>
                   <LayersPlus className="size-3.5" /> New group
@@ -349,7 +349,7 @@ function SpaceLabel({ space, index, focused, groups, tasks, children }: { space:
   const remove = useStore((s) => s.deleteSpace);
   const editing = useStore((s) => (s.editing?.type === "space" && s.editing.id === space.id && s.editing.field === "name" ? s.editing : null));
   const name = "text-[16px] leading-6 font-semibold";
-  const inIt = [groups > 0 && plural(groups, "group"), tasks > 0 && plural(tasks, "task")].filter(Boolean).join(" and ");
+  const inIt = [groups > 0 && plural(groups, "group"), tasks > 0 && plural(tasks, "routine")].filter(Boolean).join(" and ");
   return (
     <div className="absolute bottom-full left-0 mb-2 flex origin-bottom-left items-center gap-1 whitespace-nowrap" style={{ transform: "scale(max(1, calc(0.8 / var(--k))))" }}>
       <BoardMenu
@@ -460,7 +460,7 @@ function Description({ space }: { space: Space }) {
             </button>
           </>
         )}
-        <IconButton data-card label="New task" shortcut="T" className="size-6 shrink-0 text-fg-faint" onClick={() => void createTask(space.id)}>
+        <IconButton data-card label="New routine" shortcut="R" className="size-6 shrink-0 text-fg-faint" onClick={() => void createTask(space.id)}>
           <ListPlus className="size-3.5" />
         </IconButton>
         <IconButton data-card label="New group" shortcut="G" className="size-6 shrink-0 text-fg-faint" onClick={() => void createArea(space.id)}>
@@ -553,7 +553,7 @@ function Lane({ area }: { area: Area }) {
             <>
               <LookPicker color={area.color} icon={area.icon} onChange={(look) => void update(area.id, look)} />
               <MenuLine />
-              <DeleteItem label="Delete group" warning={mine.length > 0 ? "Its tasks stay in the problem space, in no group." : undefined} onDelete={() => void remove(area.id)} />
+              <DeleteItem label="Delete group" warning={mine.length > 0 ? "Its routines stay in the problem space, in no group." : undefined} onDelete={() => void remove(area.id)} />
             </>
           )}
         </BoardMenu>
@@ -579,13 +579,13 @@ function Lane({ area }: { area: Area }) {
             {area.name}
           </button>
         )}
-        <AddHere label={`New task in ${area.name}`} onClick={() => void createTask(area.spaceId, area.id)} />
+        <AddHere label={`New routine in ${area.name}`} onClick={() => void createTask(area.spaceId, area.id)} />
       </div>
       {ghost && (
         <Ghost style={{ ...ghost, width: undefined }} className="flex items-center gap-2 rounded-lg border bg-bg px-2.5 py-2 whitespace-nowrap">
           <GroupIcon group={area} />
           <span className={cn(heading, "text-fg")}>{area.name}</span>
-          <span className="text-[12px] text-fg-subtle">{plural(mine.length, "task")}</span>
+          <span className="text-[12px] text-fg-subtle">{plural(mine.length, "routine")}</span>
         </Ghost>
       )}
       {shown.map((item) => (
@@ -607,11 +607,11 @@ function Lane({ area }: { area: Area }) {
       {created.map((task) => (
         <TaskCard key={task.id} task={task} />
       ))}
-      {created.length === 0 && shown.length === 0 && running.length === 0 && queued === 0 && <div className="py-2 text-[12px] text-fg-faint">{mine.length ? "Nothing unresolved" : "No tasks yet"}</div>}
+      {created.length === 0 && shown.length === 0 && running.length === 0 && queued === 0 && <div className="py-2 text-[12px] text-fg-faint">{mine.length ? "Nothing unresolved" : "No routines yet"}</div>}
       {queued > 0 && (
         <div className={cn("flex items-center gap-1.5 text-[12px]", holding ? "text-warn" : "text-fg-faint")}>
           {holding ? <CirclePause className="size-3.5" /> : <Clock className="size-3.5" />}
-          {plural(queued, "task")} {holding ? "held, the board is full" : "waiting"}
+          {plural(queued, "routine")} {holding ? "held, the board is full" : "waiting"}
         </div>
       )}
       {settled > 0 && !showResolved && (
