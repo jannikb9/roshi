@@ -1,5 +1,5 @@
-import { Check, CircleCheck, CircleDot, FileCode, LoaderCircle, Plus, ThumbsUp, TimerOff, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Check, CircleCheck, CircleDot, FileCode, LoaderCircle, Plus, ThumbsUp, TimerOff, Undo2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn, duration, plural, runState, timeAgo, type RunState } from "../lib/utils";
 import { useStore } from "../store";
@@ -105,7 +105,71 @@ function RunRow({ run, task, selected, onClick }: { run: Run; task: Task; select
   );
 }
 
-/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. A `footer` takes the place of the button that marks it as reviewed. `wide` is for when it has the whole width, and `tools` go after its buttons. */
+/** The sections of a report, in the order they're in. */
+type Part = "result" | "suggestions" | "memory";
+
+/** Which section is being read, and the way to get to one. `shown` is whether the report is, and not one of its artifacts. */
+function useParts(shown: boolean) {
+  const [part, setPart] = useState<Part>("result");
+  const scroller = useRef<HTMLDivElement>(null);
+  /** Set while it scrolls to a section you picked: the ones it passes, or that share the end of the report with it, aren't it. */
+  const going = useRef<number | null>(null);
+  const arriving = () => {
+    if (going.current !== null) clearTimeout(going.current);
+    going.current = window.setTimeout(() => (going.current = null), 200);
+  };
+  const jump = (to: Part, behavior: ScrollBehavior) => {
+    const box = scroller.current!;
+    const top = to === "result" ? 0 : box.querySelector(`[data-part=${to}]`)!.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 16;
+    arriving();
+    box.scrollTo({ top, behavior });
+  };
+  const go = (to: Part) => {
+    setPart(to);
+    if (scroller.current) jump(to, matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+  };
+  // Back from an artifact, the report is there anew.
+  useLayoutEffect(() => {
+    if (shown && part !== "result") jump(part, "auto");
+  }, [shown]);
+  useEffect(() => () => void (going.current !== null && clearTimeout(going.current)), []);
+  const onScroll = () => {
+    if (going.current !== null) return arriving();
+    const box = scroller.current!;
+    // What's read moves from the top of the window to its bottom on the way through, so that short sections at the end get their turn too.
+    const line = box.getBoundingClientRect().top + (box.scrollTop / Math.max(1, box.scrollHeight - box.clientHeight)) * box.clientHeight;
+    const passed = [...box.querySelectorAll<HTMLElement>("[data-part]")].filter((el) => el.getBoundingClientRect().top <= line);
+    setPart((passed[passed.length - 1]?.dataset.part as Part | undefined) ?? "result");
+  };
+  return { part, go, setPart, scroller, onScroll };
+}
+
+/** The tabs over a report. The line under the active one slides to the next. */
+function Tabs({ active, children }: { active: string; children: ReactNode }) {
+  const list = useRef<HTMLElement>(null);
+  const [line, setLine] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const box = list.current!;
+    const tab = box.querySelector<HTMLElement>("[aria-current=true]");
+    if (!tab) return;
+    const measure = () => setLine({ left: tab.offsetLeft, width: tab.offsetWidth });
+    measure();
+    // With many of them, the active one may be out of sight.
+    if (tab.offsetLeft < box.scrollLeft) box.scrollLeft = tab.offsetLeft;
+    else box.scrollLeft = Math.max(box.scrollLeft, tab.offsetLeft + tab.offsetWidth - box.clientWidth);
+    const resized = new ResizeObserver(measure);
+    resized.observe(tab);
+    return () => resized.disconnect();
+  }, [active]);
+  return (
+    <nav ref={list} aria-label="Parts of the report" className="relative mt-2 -mb-px flex gap-4 overflow-x-auto">
+      {children}
+      {line && <span aria-hidden style={line} className="absolute bottom-0 h-0.5 bg-tab transition-[left,width] duration-200 ease-out motion-reduce:transition-none" />}
+    </nav>
+  );
+}
+
+/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. The report's other sections have one too, which scrolls to them. A `footer` takes the place of the button that marks it as reviewed. `wide` is for when it has the whole width, and `tools` go after its buttons. */
 export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: Task; footer?: ReactNode; wide?: boolean; tools?: ReactNode }) {
   // Lines that go on across the whole window are hard to read, so text stops before that. Pages don't.
   const column = cn("transition-[max-width] duration-300 ease-out motion-reduce:transition-none", wide ? "max-w-[110ch]" : "max-w-[70ch]");
@@ -114,7 +178,11 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
   const expiry = useStore((s) => s.settings.runExpiryMinutes);
   const setReviewed = useStore((s) => s.setRunReviewed);
   const setUseful = useStore((s) => s.setRunUseful);
-  const tab = "flex h-8 shrink-0 items-center gap-1.5 border-b-2 border-transparent text-[12px] text-fg-subtle hover:text-fg aria-selected:border-tab aria-selected:font-medium aria-selected:text-fg";
+  const { part, go, setPart, scroller, onScroll } = useParts(!artifact);
+  const parts: [Part, string][] = [["result", "Result"]];
+  if (run.suggestions.length > 0) parts.push(["suggestions", "Suggested tasks"]);
+  if (run.memory) parts.push(["memory", "Memory"]);
+  const tab = "flex h-8 shrink-0 items-center gap-1.5 border-b-2 border-transparent text-[12px] font-medium text-fg-subtle transition-colors duration-200 hover:text-fg aria-[current=true]:text-fg";
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="border-b border-border-subtle px-5 pt-4">
@@ -131,8 +199,8 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
             </Button>
           )}
           {state === "reviewed" && (
-            <Button className="-mt-1 shrink-0" onClick={() => void setReviewed(run.id, false)}>
-              Not reviewed yet
+            <Button className="-mt-1 shrink-0 text-fg-subtle" onClick={() => void setReviewed(run.id, false)}>
+              <Undo2 className="size-3.5" /> Mark as not reviewed
             </Button>
           )}
           {tools}
@@ -151,23 +219,43 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
             </>
           )}
         </div>
-        <div role="tablist" className="mt-2 -mb-px flex gap-4 overflow-x-auto">
-          <button type="button" role="tab" aria-selected={!artifact} onClick={() => setArtifact(null)} className={tab}>
-            Result
-          </button>
+        <Tabs active={artifact ?? `/${part}`}>
+          {parts.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={!artifact && part === id}
+              onClick={() => {
+                setArtifact(null);
+                go(id);
+              }}
+              className={tab}
+            >
+              {label}
+            </button>
+          ))}
           {run.artifacts.map((name) => (
-            <button key={name} type="button" role="tab" aria-selected={name === artifact} onClick={() => setArtifact(name)} className={tab}>
+            <button
+              key={`/${name}`}
+              type="button"
+              aria-current={name === artifact}
+              onClick={() => {
+                setArtifact(name);
+                setPart("result");
+              }}
+              className={tab}
+            >
               <FileCode className="size-3.5" />
               {name}
             </button>
           ))}
-        </div>
+        </Tabs>
       </div>
       {artifact ? (
         // An agent wrote it: it can run its scripts, but as a page of no origin, which can't reach the app.
         <iframe key={artifact} title={artifact} src={api.artifactUrl(run.id, artifact)} sandbox="allow-scripts" className={cn("min-h-0 w-full flex-1 bg-white", !footer && "rounded-br-xl")} />
       ) : (
-        <div className="selectable min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px] leading-5 text-fg-muted">
+        <div ref={scroller} onScroll={onScroll} className="selectable min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px] leading-5 text-fg-muted">
           {state === "expired" ? (
             <span className="text-fg-subtle">It wasn't handed in within {expiryText(expiry)}, so it expired and its routine is back in the queue. The agent can still hand it in.</span>
           ) : run.completedAt === null ? (
@@ -176,7 +264,7 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
             <Markdown text={run.result} className={column} />
           )}
           {run.suggestions.length > 0 && (
-            <section className={cn("mt-6", column)}>
+            <section data-part="suggestions" className={cn("mt-6", column)}>
               <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Suggested tasks</h3>
               {run.suggestions.map((suggestion) => (
                 <SuggestionRow key={suggestion.id} suggestion={suggestion} />
@@ -184,7 +272,7 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
             </section>
           )}
           {run.memory && (
-            <section className={cn("mt-6", column)}>
+            <section data-part="memory" className={cn("mt-6", column)}>
               <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Memory for the next run</h3>
               <Markdown text={run.memory} className="rounded-lg border border-border-subtle bg-bg px-3 py-2.5 text-[12px] leading-[18px]" />
             </section>
