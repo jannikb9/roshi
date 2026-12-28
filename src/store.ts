@@ -187,7 +187,7 @@ interface State {
   setRunUseful: (id: string, useful: boolean) => Promise<void>;
   /** Puts the due tasks in this order, which makes it your own. */
   arrangeDue: (ids: string[]) => Promise<void>;
-  /** Reads the runs and the scheduled agent again, after an agent changed them. */
+  /** Reads again what agents change: the runs, the messages that those took, and the scheduled agent. */
   refreshRuns: () => Promise<void>;
   /** Does something once the changes under way are saved, as whatever reads the whole board must. */
   afterChanges: <T>(work: () => Promise<T>) => Promise<T>;
@@ -931,8 +931,17 @@ export const useStore = create<State>((set, get) => {
   },
   refreshRuns: async () => {
     try {
-      const { runs, settings } = await inTurn(() => api.loadBoard());
-      set((s) => ({ runs, settings: { ...s.settings, agent: settings.agent } }));
+      const { before, board } = await inTurn(async () => ({ before: get().tasks, board: await api.loadBoard() }));
+      const messageOf = (tasks: Task[], id: string) => tasks.find((t) => t.id === id)?.message;
+      set((s) => ({
+        runs: board.runs,
+        settings: { ...s.settings, agent: board.settings.agent },
+        tasks: s.tasks.map((task) => {
+          const message = messageOf(board.tasks, task.id);
+          // One written while this was read is newer, and about to be saved.
+          return message === undefined || message === task.message || task.message !== messageOf(before, task.id) ? task : { ...task, message };
+        }),
+      }));
     } catch {
       // The next change tries again.
     }
