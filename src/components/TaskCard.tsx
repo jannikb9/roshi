@@ -1,4 +1,4 @@
-import { Bot, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo } from "lucide-react";
+import { Bot, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, Power, PowerOff } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { scheduleText } from "../lib/schedule";
 import { cn, runState } from "../lib/utils";
@@ -110,7 +110,7 @@ function TaskText({ task }: { task: Task }) {
     <>
       <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
       <span className="min-w-0 flex-1">
-        <span className={cn(title, "block break-words")}>{task.title}</span>
+        <span className={cn(title, "block break-words", task.disabled && "text-fg-subtle!")}>{task.title}</span>
         {task.notes && (
           <span data-notes className="block">
             <Markdown text={task.notes} className={cn(notes, "line-clamp-3")} />
@@ -122,8 +122,8 @@ function TaskText({ task }: { task: Task }) {
               <RunIcon run={open} /> {stateLabel[runState(open, expiry)]}
             </span>
           ) : !task.agentPrompt ? (
-            <span data-prompt className={cn(marker, "text-fg-subtle")}>
-              <Bot className="size-3.5" /> No agent prompt
+            <span data-prompt className={cn(marker, "text-fg-faint")}>
+              No agent prompt
             </span>
           ) : (
             due &&
@@ -132,6 +132,11 @@ function TaskText({ task }: { task: Task }) {
                 <Clock className="size-3.5" /> Number {place + 1} in line
               </span>
             )
+          )}
+          {task.disabled && (
+            <span className={cn(marker, "text-fg-subtle")}>
+              <PowerOff className="size-3.5" /> Disabled
+            </span>
           )}
           {task.schedule && (
             <span data-schedule className={cn(marker, "text-fg-subtle")}>
@@ -179,11 +184,12 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
   );
 }
 
-/** What a task can have done to it besides writing in it: its agent prompt, its schedule, its history, the other way to move it, and deleting it. */
+/** What a task can have done to it besides writing in it: its agent prompt, its schedule, its history, disabling it, the other way to move it, and deleting it. */
 function TaskMenu({ task }: { task: Task }) {
   const areas = useStore((s) => s.areas);
   const update = useStore((s) => s.updateTask);
   const remove = useStore((s) => s.deleteTask);
+  const disable = useStore((s) => s.setTaskDisabled);
   const set = useStore((s) => s.set);
   const hasRuns = useStore((s) => s.runs.some((r) => r.taskId === task.id));
   const groups = areas.filter((a) => a.spaceId === task.spaceId && a.id !== task.areaId);
@@ -233,6 +239,17 @@ function TaskMenu({ task }: { task: Task }) {
             >
               <History className="size-3.5" />
               Run history
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                void disable(task.id, !task.disabled);
+              }}
+              className={item}
+            >
+              {task.disabled ? <Power className="size-3.5" /> : <PowerOff className="size-3.5" />}
+              {task.disabled ? "Enable" : "Disable"}
             </button>
             <MenuLine />
             {(groups.length > 0 || task.areaId) && (

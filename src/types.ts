@@ -65,6 +65,8 @@ export interface Task {
   agentPrompt?: string;
   /** When it's due, or `null` while it's in the queue instead. */
   schedule: Schedule | null;
+  /** Whether agents don't get it for now, with all it has kept for later. */
+  disabled: boolean;
   /** Who runs it. Only sample tasks have one: how tasks run isn't decided yet. */
   runner?: Runner;
   /** `new` is all a task you create can be so far; the others are the sample's. */

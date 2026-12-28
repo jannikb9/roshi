@@ -49,6 +49,7 @@ pub fn run() {
             board::delete_group,
             board::save_task,
             board::set_task_schedule,
+            board::set_task_disabled,
             board::delete_task,
             board::start_run,
             board::complete_run,

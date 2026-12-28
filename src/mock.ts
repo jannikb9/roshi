@@ -54,7 +54,7 @@ const task = (
   status: Task["status"],
   [done, total, unit]: [number, number, string],
   emits: Emit[] = [],
-): Omit<Task, "spaceId" | "schedule"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
+): Omit<Task, "spaceId" | "schedule" | "disabled"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
 
 const sampleTasks = [
   // Checkout
@@ -180,6 +180,7 @@ export const tasks: Task[] = sampleTasks.map((task) => ({
   spaceId: areas.find((a) => a.id === task.areaId)!.spaceId,
   agentPrompt: ["t13", "t14"].includes(task.id) ? "" : `Sample prompt: ${task.title.toLowerCase()}.`,
   schedule: task.id === "t9" ? { days: [7], times: ["09:00"] } : task.id === "t3" ? { days: [1, 2, 3, 4, 5, 6, 7], times: ["08:00", "18:00"] } : null,
+  disabled: false,
 }));
 
 /** The model each runner of the sample uses. */
@@ -470,7 +471,7 @@ let dueOrder: DueOrder = "smart";
 /** The due tasks as you arranged them. Those it doesn't have come after. */
 let arranged: string[] = [];
 const DAY = 24 * HOUR;
-/** Since when a task has its schedule, for those that got it here: the times before don't count. */
+/** Since when a task has its schedule or is enabled again, for those where that was here: the times before don't count. */
 const scheduledAt: Record<string, number> = {};
 export const scheduled = (id: string) => void (scheduledAt[id] = Date.now());
 
@@ -481,7 +482,7 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
   const isOpen = (r: Run) => ["running", "review"].includes(runState(r, settings.runExpiryMinutes, now));
   const timed = new Set(tasks.filter((t) => t.schedule).map((t) => t.id));
   const ready = tasks
-    .filter((t) => t.agentPrompt && !runs.some((r) => r.taskId === t.id && (t.schedule ? runState(r, settings.runExpiryMinutes, now) === "running" : isOpen(r))))
+    .filter((t) => t.agentPrompt && !t.disabled && !runs.some((r) => r.taskId === t.id && (t.schedule ? runState(r, settings.runExpiryMinutes, now) === "running" : isOpen(r))))
     .map((t) => {
       const own = runs.filter((r) => r.taskId === t.id);
       const items = actionItems.filter((a) => own.some((r) => r.suggestions.some((s) => s.id === a.suggestionId)));
@@ -644,7 +645,7 @@ const closed: Record<string, Closed> = {
     board: {
       ...empty().board,
       spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green" }],
-      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", schedule: null, status: "new", done: 0, total: 0, unit: "", emits: [] })),
+      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", schedule: null, disabled: false, status: "new", done: 0, total: 0, unit: "", emits: [] })),
       runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
       settings: { runLimit: 2, runExpiryMinutes: 240, queueGapMinutes: 0, agent: { pace: "once a day", connectedAt: start - DAY } },
     },

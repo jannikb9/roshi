@@ -54,6 +54,8 @@ pub struct Task {
     pub agent_prompt: String,
     /// When it's due, or nothing while it's in the queue instead.
     pub schedule: Option<Schedule>,
+    /// Whether agents don't get it for now, with all it has kept for later.
+    pub disabled: bool,
 }
 
 /// One time an agent did a task. It's in progress until it's completed, which is when it gets its result.
@@ -173,6 +175,7 @@ pub(crate) fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         notes: row.get("notes")?,
         agent_prompt: row.get("agent_prompt")?,
         schedule: schedule_from_row(row)?,
+        disabled: row.get("disabled")?,
     })
 }
 
@@ -261,7 +264,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 10] = [
+const UPGRADES: [&str; 11] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -292,6 +295,7 @@ const UPGRADES: [&str; 10] = [
     // As JSON (see schedule.rs), and since when it has that one: the times before it don't count.
     "ALTER TABLE tasks ADD COLUMN schedule TEXT;
     ALTER TABLE tasks ADD COLUMN scheduled_at INTEGER;",
+    "ALTER TABLE tasks ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -559,6 +563,18 @@ impl Store {
         sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
     }
 
+    /// Keeps a task from agents, or gives it back to them. A run in progress can still be handed in. The
+    /// scheduled times that passed meanwhile aren't made up for.
+    pub fn set_task_disabled(&self, id: i64, disabled: bool) -> Result<Task> {
+        let saved = self.conn.query_row(
+            "UPDATE tasks SET scheduled_at = CASE WHEN schedule IS NOT NULL AND disabled AND NOT ?2 THEN ?3 ELSE scheduled_at END, disabled = ?2
+            WHERE id = ?1 RETURNING *",
+            params![id, disabled, now_ms()],
+            task_from_row,
+        );
+        sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
+    }
+
     /// Starts a run of a task by `model`. Among the due tasks in your own order, it then comes last, as
     /// in a queue: otherwise the one on top would be run again and again.
     pub fn start_run(&self, task_id: i64, model: &str) -> Result<Run> {
@@ -816,6 +832,11 @@ pub async fn set_task_schedule(workspace: i64, id: i64, schedule: Option<Schedul
 }
 
 #[tauri::command]
+pub async fn set_task_disabled(workspace: i64, id: i64, disabled: bool) -> Result<Task> {
+    with_store(workspace, move |s| s.set_task_disabled(id, disabled)).await
+}
+
+#[tauri::command]
 pub async fn delete_task(workspace: i64, id: i64) -> Result<()> {
     with_store(workspace, move |s| s.delete_task(id)).await
 }
@@ -984,7 +1005,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);

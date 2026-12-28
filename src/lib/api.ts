@@ -13,7 +13,7 @@ const invoke = <T,>(command: string, args?: Record<string, unknown>) => invokeAn
 interface Rows {
   spaces: { id: number; name: string; question: string; color: string }[];
   groups: { id: number; spaceId: number; name: string; icon: string; color: string }[];
-  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string; schedule: Schedule | null }[];
+  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string; schedule: Schedule | null; disabled: boolean }[];
   runs: (Omit<Run, "id" | "taskId" | "suggestions"> & { id: number; taskId: number; suggestions: (Omit<Suggestion, "id"> & { id: number })[] })[];
   actionItems: (Omit<ActionItem, "id" | "suggestionId"> & { id: number; suggestionId: number | null })[];
   settings: Settings;
@@ -29,6 +29,7 @@ const toTask = (row: Rows["tasks"][number]): Task => ({
   notes: row.notes,
   agentPrompt: row.agentPrompt,
   schedule: row.schedule,
+  disabled: row.disabled,
   status: "new",
   done: 0,
   total: 0,
@@ -129,15 +130,21 @@ export const api = {
   /** Its tasks stay in the problem space, in no group. */
   deleteArea: async (id: string): Promise<void> => (isTauri ? invoke("delete_group", { id: num(id) }) : undefined),
 
-  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "", schedule }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt" | "schedule">): Promise<Task> =>
+  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "", schedule, disabled }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt" | "schedule" | "disabled">): Promise<Task> =>
     isTauri
       ? toTask(await invoke("save_task", { id: num(id), spaceId: num(spaceId), groupId: num(areaId), title, notes, agentPrompt }))
-      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, schedule, status: "new", done: 0, total: 0, unit: "", emits: [] },
+      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, schedule, disabled, status: "new", done: 0, total: 0, unit: "", emits: [] },
 
   /** With `null` it goes to the end of the queue. */
   setTaskSchedule: async (id: string, schedule: Schedule | null): Promise<void> => {
     if (isTauri) await invoke("set_task_schedule", { id: num(id), schedule });
     else mock.scheduled(id);
+  },
+
+  /** Keeps it from agents, or gives it back to them. */
+  setTaskDisabled: async (id: string, disabled: boolean): Promise<void> => {
+    if (isTauri) await invoke("set_task_disabled", { id: num(id), disabled });
+    else if (!disabled) mock.scheduled(id);
   },
 
   deleteTask: async (id: string): Promise<void> => (isTauri ? invoke("delete_task", { id: num(id) }) : undefined),

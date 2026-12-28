@@ -9,6 +9,8 @@
 //! A task with a schedule isn't in that list (see schedule.rs). Once its time has come it goes before
 //! the list, however many runs are open, and its own don't count: you said when you want it. Only a
 //! run in progress holds it up, not one you haven't reviewed.
+//!
+//! A disabled task is in neither, until you enable it again.
 
 use crate::board::{now_ms, required, run_from_row, sql, begin_run, task_from_row, with_store, Result, Run, Store, Task};
 use crate::schedule::Schedule;
@@ -266,7 +268,7 @@ impl Store {
                 t.schedule, t.scheduled_at,
                 (SELECT MAX(r.started_at) FROM runs r WHERE r.task_id = t.id AND r.completed_at IS NOT NULL)
             FROM tasks t
-            WHERE t.agent_prompt <> '' AND NOT EXISTS (
+            WHERE t.agent_prompt <> '' AND NOT t.disabled AND NOT EXISTS (
                 SELECT 1 FROM runs r WHERE r.task_id = t.id AND (
                     r.completed_at IS NULL AND r.started_at > ?1 OR t.schedule IS NULL AND r.completed_at IS NOT NULL AND r.reviewed_at IS NULL
                 )
@@ -356,6 +358,9 @@ impl Store {
         let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [id], task_from_row).optional())?.ok_or_else(|| format!("There's no routine {id}"))?;
         if task.agent_prompt.is_empty() {
             return Err(format!("“{}” has no agent prompt, which says how to do it", task.title));
+        }
+        if task.disabled {
+            return Err(format!("“{}” is disabled. Enable it in Roshi to run it", task.title));
         }
         let due = self.due()?;
         if !due.tasks.iter().chain(due.scheduled.iter().map(|s| &s.task)).any(|t| t.task_id == id) {
@@ -730,6 +735,37 @@ mod tests {
         assert_eq!(store.due().unwrap().paused_until, None);
         started(store.next_task("m").unwrap());
         assert!(store.set_queue_gap(-1).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn agents_do_not_get_a_disabled_task() {
+        let (dir, store) = fixture("disabled");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
+        let (queued, watch) = (task("Queued"), task("Watch"));
+        store.set_task_schedule(watch, Some(&daily(30))).unwrap();
+        store.conn.execute("UPDATE tasks SET scheduled_at = 0 WHERE id = ?1", [watch]).unwrap();
+        let run = store.start_run(queued, "m").unwrap();
+        for id in [queued, watch] {
+            assert!(store.set_task_disabled(id, true).unwrap().disabled);
+        }
+        // What was in progress can be handed in, and changing it otherwise doesn't enable it.
+        store.complete_run(run.id, "Done", &[], &[], None).unwrap();
+        store.set_run_reviewed(run.id, true).unwrap();
+        assert!(store.save_task(Some(queued), space, None, "Renamed", "", "Do it").unwrap().disabled);
+        let due = store.due().unwrap();
+        assert!(due.tasks.is_empty() && due.scheduled.is_empty());
+        assert_eq!(store.next_task("m").unwrap(), Next::Nothing);
+        assert!(store.start_task(queued, "m").unwrap_err().contains("disabled"));
+
+        // Enabled again, one with a schedule waits for its next time.
+        for id in [queued, watch] {
+            store.set_task_disabled(id, false).unwrap();
+        }
+        let due = store.due().unwrap();
+        assert_eq!((ids(&due), due.scheduled[0].due, due.scheduled[0].task.task_id), (vec![queued], false, watch));
+        assert!(store.set_task_disabled(999, true).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

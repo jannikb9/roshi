@@ -255,7 +255,7 @@ function TaskRow({ task }: { task: Task }) {
       className={cn(
         "relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left",
         selected ? "bg-bg-active ring-1 ring-border ring-inset" : "hover:bg-bg-hover",
-        task.status === "queued" && !selected && "opacity-70",
+        (task.status === "queued" || task.disabled) && !selected && "opacity-70",
       )}
     >
       <span className="absolute top-2.5 left-2">

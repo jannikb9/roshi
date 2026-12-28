@@ -1,4 +1,4 @@
-import { Bot, CalendarClock, Check, Compass, GripVertical, History, Maximize2, Minimize2, Play, Scan } from "lucide-react";
+import { Bot, CalendarClock, Check, Compass, GripVertical, History, Maximize2, Minimize2, Play, Power, PowerOff, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { runPrompt } from "../lib/agent";
 import { dayAndTime, scheduleText } from "../lib/schedule";
@@ -43,6 +43,7 @@ export function DueTasks() {
   const workspace = useStore((s) => s.workspace);
   const setOrder = useStore((s) => s.setDueOrder);
   const arrange = useStore((s) => s.arrangeDue);
+  const disable = useStore((s) => s.setTaskDisabled);
   const list = useRef<HTMLOListElement>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 
@@ -67,7 +68,9 @@ export function DueTasks() {
   const pausedUntil = due && !("error" in due) ? due.pausedUntil : null;
   const slots = due && !("error" in due) ? due.slots : 0;
   const order = due && !("error" in due) ? due.order : null;
-  const withoutPrompt = tasks.filter((t) => !t.agentPrompt && (!inFocus || t.spaceId === inFocus)).length;
+  const withoutPrompt = tasks.filter((t) => !t.agentPrompt && !t.disabled && (!inFocus || t.spaceId === inFocus)).length;
+
+  const disabled = tasks.filter((t) => t.disabled && (!inFocus || t.spaceId === inFocus));
 
   const openRuns = [...toReview, ...running];
   const taskId = at && ("taskId" in at ? at.taskId : null);
@@ -210,6 +213,26 @@ export function DueTasks() {
                 <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has an agent prompt, no schedule and no open run.</p>
               )}
             </section>
+
+            {disabled.length > 0 && (
+              <section className="mt-4">
+                <h2 className={listTitle}>Disabled</h2>
+                {disabled.map((task) => (
+                  <div key={task.id} className={row}>
+                    <span className="grid h-[18px] w-6 shrink-0 place-items-center">
+                      <PowerOff className="size-3.5 text-fg-faint" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="mb-0.5 block text-[13px] leading-[18px] break-words text-fg-muted">{task.title}</span>
+                      <TaskPlace task={task} />
+                    </span>
+                    <Button variant="outline" aria-label={`Enable “${task.title}”`} onClick={() => void disable(task.id, false)}>
+                      <Power className="size-3.5" /> Enable
+                    </Button>
+                  </div>
+                ))}
+              </section>
+            )}
 
             <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
               {withoutPrompt > 0 && (
@@ -457,6 +480,7 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
   const set = useStore((s) => s.set);
   const focusSpace = useStore((s) => s.focusSpace);
   const showBoard = useStore((s) => s.showBoard);
+  const disable = useStore((s) => s.setTaskDisabled);
   const allRuns = useStore((s) => s.runs);
   const runs = allRuns.filter((r) => r.taskId === task.id);
   // As the next agent gets it: what the run handed in last left, of those that left any.
@@ -513,6 +537,11 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
         >
           <Scan className="size-3.5" /> Show on board
         </Button>
+        <Tooltip label="Agents don't get it until you enable it again. It keeps everything it has.">
+          <Button onClick={() => void disable(task.id, true)}>
+            <PowerOff className="size-3.5" /> Disable
+          </Button>
+        </Tooltip>
         {doNext && (
           <Button variant="outline" onClick={doNext}>
             Do this next

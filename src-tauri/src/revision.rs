@@ -92,6 +92,8 @@ struct TaskRow {
     schedule: Option<Schedule>,
     #[serde(default)]
     scheduled_at: Option<i64>,
+    #[serde(default)]
+    disabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -236,6 +238,7 @@ impl Contents {
                     created_at: r.get("created_at")?,
                     schedule: crate::board::schedule_from_row(r)?,
                     scheduled_at: r.get("scheduled_at")?,
+                    disabled: r.get("disabled")?,
                 })
             })?,
             runs: all(conn, "SELECT * FROM runs ORDER BY id", |r| {
@@ -332,8 +335,8 @@ impl Contents {
         for t in &self.tasks {
             let schedule = t.schedule.as_ref().map(serde_json::to_string).transpose().map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
             tx.execute(
-                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at],
+                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at, disabled) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at, t.disabled],
             )?;
         }
         for r in &self.runs {
@@ -607,6 +610,7 @@ mod tests {
         store.save_action_item(None, "By hand", "", 1).unwrap();
         store.arrange_due(&[other, done]).unwrap();
         store.set_task_schedule(done, Some(&Schedule { days: vec![7], times: vec!["09:00".into()] })).unwrap();
+        store.set_task_disabled(done, true).unwrap();
         (done, other)
     }
 
@@ -650,7 +654,7 @@ mod tests {
         let mut before = contents(&store);
         before.action_items.iter_mut().for_each(|item| item.labels.clear());
         before.runs.iter_mut().for_each(|run| run.memory = None);
-        before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at) = (None, None));
+        before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled) = (None, None, false));
         let mut board = serde_json::to_value(&before).unwrap();
         for item in board["actionItems"].as_array_mut().unwrap() {
             item.as_object_mut().unwrap().remove("labels").unwrap();
@@ -661,6 +665,7 @@ mod tests {
         for task in board["tasks"].as_array_mut().unwrap() {
             task.as_object_mut().unwrap().remove("schedule").unwrap();
             task.as_object_mut().unwrap().remove("scheduledAt").unwrap();
+            task.as_object_mut().unwrap().remove("disabled").unwrap();
         }
         assert_eq!(serde_json::from_value::<Contents>(board).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();

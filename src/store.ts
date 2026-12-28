@@ -149,6 +149,8 @@ interface State {
   setDueOrder: (order: DueOrder) => Promise<void>;
   /** Gives a task times of its own, or with `null` puts it in the queue. */
   setTaskSchedule: (id: string, schedule: Schedule | null) => Promise<void>;
+  /** Keeps a task from agents, or gives it back to them. */
+  setTaskDisabled: (id: string, disabled: boolean) => Promise<void>;
   setQueueGap: (minutes: number) => Promise<void>;
   setRunLimit: (limit: number) => Promise<void>;
   setRunExpiry: (minutes: number) => Promise<void>;
@@ -679,7 +681,7 @@ export const useStore = create<State>((set, get) => {
   createTask: async (given, areaId) => {
     const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
     if (!spaceId) return get().createSpace();
-    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New routine", notes: "", schedule: null }));
+    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New routine", notes: "", schedule: null, disabled: false }));
     if (task) set((s) => ({ view: "board", tasks: [...s.tasks, task], editing: { type: "task", id: task.id, field: "title", fresh: true } }));
   },
   updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
@@ -698,6 +700,7 @@ export const useStore = create<State>((set, get) => {
     }
   },
   setTaskSchedule: (id, schedule) => update("tasks", id, { schedule }, () => api.setTaskSchedule(id, schedule)),
+  setTaskDisabled: (id, disabled) => update("tasks", id, { disabled }, () => api.setTaskDisabled(id, disabled)),
   updateTask: (id, change) => update("tasks", id, change, (task) => api.saveTask(id, task)),
   deleteSpace: async (id) => {
     if (!(await deleted(() => api.deleteSpace(id)))) return;
