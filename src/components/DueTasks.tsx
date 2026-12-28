@@ -41,7 +41,6 @@ export function DueTasks() {
   const tasks = useStore((s) => s.tasks);
   const runs = useStore((s) => s.runs);
   const inFocus = useStore(focusedSpace);
-  const workspace = useStore((s) => s.workspace);
   const setOrder = useStore((s) => s.setDueOrder);
   const arrange = useStore((s) => s.arrangeDue);
   const disable = useStore((s) => s.setTaskDisabled);
@@ -230,11 +229,6 @@ export function DueTasks() {
                 ))}
               </section>
             )}
-
-            <p className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
-              Agents ask with <code className="font-mono text-fg-muted">roshi routine next{workspace !== "1" && ` --workspace ${workspace}`} --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi routine done &lt;run&gt;</code>.{" "}
-              <code className="font-mono text-fg-muted">roshi help</code> says more.
-            </p>
           </div>
         </div>
 
