@@ -77,7 +77,7 @@ function SaveRevision() {
 }
 
 /** "2 problem spaces, 5 routines, 3 runs, 1 task". */
-const contentsOf = (counts: Counts) => [plural(counts.spaces, "problem space"), plural(counts.tasks, "routine"), plural(counts.runs, "run"), plural(counts.actionItems, "task")].join(", ");
+const contentsOf = (counts: Counts) => [plural(counts.spaces, "topic"), plural(counts.tasks, "routine"), plural(counts.runs, "run"), plural(counts.actionItems, "task")].join(", ");
 
 function RevisionList() {
   const set = useStore((s) => s.set);
@@ -183,7 +183,7 @@ function RevisionList() {
   return (
     <Sheet open onClose={close} title="Revisions" className="flex max-h-[85vh] w-[620px] max-w-[calc(100vw-32px)] flex-col">
       <p className={cn("mt-1 max-w-[66ch] pr-6", note)}>
-        A revision is a copy of the whole board: problem spaces, groups, routines with their prompts and order, runs with their results and artifacts, and tasks. Save one with ⌘S.
+        A revision is a copy of the whole board: topics, groups, routines with their prompts and order, runs with their results and artifacts, and tasks. Save one with ⌘S.
       </p>
       {done && (
         <p role="status" className="mt-3 text-[12px] leading-[18px] break-words text-add">
@@ -244,7 +244,7 @@ function RevisionList() {
 }
 
 const kinds: [keyof Counts, string][] = [
-  ["spaces", "Problem spaces"],
+  ["spaces", "Topics"],
   ["groups", "Groups"],
   ["tasks", "Routines"],
   ["runs", "Runs"],

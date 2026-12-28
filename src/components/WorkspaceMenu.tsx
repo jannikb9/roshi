@@ -21,7 +21,7 @@ export function WorkspaceMenu() {
     s.set({ workspacesOpen: next });
   };
   const elsewhere = s.workspaces.reduce((n, w) => n + (w.id === here.id ? 0 : w.toReview), 0);
-  const all = [plural(s.spaces.length, "problem space"), plural(s.tasks.length, "routine"), plural(s.runs.length, "run"), plural(s.actionItems.length, "task")];
+  const all = [plural(s.spaces.length, "topic"), plural(s.tasks.length, "routine"), plural(s.runs.length, "run"), plural(s.actionItems.length, "task")];
   const warning = `Deletes this workspace for good, with ${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}, and its revisions. To keep a copy, export it first under File, Revisions.${
     s.settings.agent ? ` Also delete the scheduled task “${scheduleId(here)}” in Claude.` : ""
   }`;

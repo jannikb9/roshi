@@ -59,7 +59,7 @@ export function Inspector({ item }: { item: Item }) {
 
         <Heading>Reported by</Heading>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12px]">
-          <dt className="text-fg-subtle">Space</dt>
+          <dt className="text-fg-subtle">Topic</dt>
           <dd className="flex items-center gap-1.5 text-fg-muted">
             {space.name}
             <span className="text-fg-faint">·</span>

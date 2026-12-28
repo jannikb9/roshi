@@ -292,7 +292,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 12] = [
+const UPGRADES: [&str; 13] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -334,6 +334,9 @@ const UPGRADES: [&str; 12] = [
         y INTEGER NOT NULL,
         created_at INTEGER NOT NULL
     );",
+    // Where a topic comes in the sidebar: so far, as they were created.
+    "ALTER TABLE spaces ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+    UPDATE spaces SET position = id;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -461,7 +464,7 @@ impl Store {
         Ok(Self { conn })
     }
 
-    /// Everything, in the order it was created, and groups in the order they were put in.
+    /// Everything, in the order it was created, and topics and groups in the order they were put in.
     pub fn board(&self) -> Result<Board> {
         fn all<T>(conn: &Connection, table: &str, order: &str, from_row: fn(&Row) -> rusqlite::Result<T>) -> Result<Vec<T>> {
             let mut stmt = sql(conn.prepare(&format!("SELECT * FROM {table} ORDER BY {order}")))?;
@@ -487,7 +490,7 @@ impl Store {
         Ok(Board {
             runs,
             action_items: all(&self.conn, "action_items", "id", action_item_from_row)?,
-            spaces: all(&self.conn, "spaces", "id", space_from_row)?,
+            spaces: all(&self.conn, "spaces", "position, id", space_from_row)?,
             groups: all(&self.conn, "task_groups", "position, id", group_from_row)?,
             tasks: all(&self.conn, "tasks", "id", task_from_row)?,
             notes: all(&self.conn, "notes", "id", note_from_row)?,
@@ -505,12 +508,35 @@ impl Store {
                 space_from_row,
             ),
             None => self.conn.query_row(
-                "INSERT INTO spaces (name, question, color, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING *",
+                "INSERT INTO spaces (name, question, color, created_at, position)
+                VALUES (?1, ?2, ?3, ?4, (SELECT ifnull(max(position), 0) + 1 FROM spaces)) RETURNING *",
                 params![name, question, color, now_ms()],
                 space_from_row,
             ),
         };
-        sql(saved.optional())?.ok_or_else(|| "That problem space is gone".into())
+        sql(saved.optional())?.ok_or_else(|| "That topic is gone".into())
+    }
+
+    /// Puts a topic before the topic `before`, or after them all.
+    pub fn move_space(&self, id: i64, before: Option<i64>) -> Result<()> {
+        // Dropped without a commit, it undoes everything.
+        let tx = sql(self.conn.unchecked_transaction())?;
+        let mut order: Vec<i64> = {
+            let mut stmt = sql(tx.prepare("SELECT id FROM spaces ORDER BY position, id"))?;
+            let rows = sql(stmt.query_map([], |r| r.get(0)))?;
+            sql(rows.collect())?
+        };
+        let from = order.iter().position(|&space| space == id).ok_or("That topic is gone")?;
+        order.remove(from);
+        let at = match before {
+            Some(before) => order.iter().position(|&space| space == before).ok_or("The topic it goes before is gone")?,
+            None => order.len(),
+        };
+        order.insert(at, id);
+        for (position, space) in (1i64..).zip(order) {
+            sql(tx.execute("UPDATE spaces SET position = ?2 WHERE id = ?1", [space, position]))?;
+        }
+        sql(tx.commit())
     }
 
     /// Puts problem spaces and notes somewhere on the board: all of them, or none. What's gone is skipped.
@@ -593,7 +619,7 @@ impl Store {
             let of: Option<i64> =
                 sql(self.conn.query_row("SELECT space_id FROM task_groups WHERE id = ?1", [group], |r| r.get(0)).optional())?;
             if of != Some(space_id) {
-                return Err("That group isn't in this problem space".into());
+                return Err("That group isn't in this topic".into());
             }
         }
         let saved = match id {
@@ -896,6 +922,11 @@ pub async fn save_group(workspace: i64, id: Option<i64>, space_id: i64, name: St
 }
 
 #[tauri::command]
+pub async fn move_space(workspace: i64, id: i64, before: Option<i64>) -> Result<()> {
+    with_store(workspace, move |s| s.move_space(id, before)).await
+}
+
+#[tauri::command]
 pub async fn move_group(workspace: i64, id: i64, space_id: i64, before: Option<i64>) -> Result<()> {
     with_store(workspace, move |s| s.move_group(id, space_id, before)).await
 }
@@ -1073,6 +1104,29 @@ mod tests {
     }
 
     #[test]
+    fn topics_stay_in_the_order_they_are_put_in() {
+        let (dir, store) = fixture("topic-order");
+        let space = |name| store.save_space(None, name, "", "gray").unwrap().id;
+        let (a, b, c) = (space("A"), space("B"), space("C"));
+        let order = || store.board().unwrap().spaces.iter().map(|s| s.id).collect::<Vec<_>>();
+        store.move_space(c, Some(a)).unwrap();
+        assert_eq!(order(), [c, a, b]);
+        store.move_space(c, None).unwrap();
+        assert_eq!(order(), [a, b, c]);
+        store.move_space(b, Some(a)).unwrap();
+        // A new one goes last, however the others were moved.
+        let d = space("D");
+        assert_eq!(order(), [b, a, c, d]);
+
+        // Nothing moves if it can't go there.
+        assert!(store.move_space(d, Some(999)).is_err());
+        assert!(store.move_space(d, Some(d)).is_err());
+        assert!(store.move_space(999, None).is_err());
+        assert_eq!(order(), [b, a, c, d]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_group_moves_with_its_tasks() {
         let (dir, store) = fixture("moves");
         let (a, b) = (store.save_space(None, "A", "", "gray").unwrap().id, store.save_space(None, "B", "", "gray").unwrap().id);
@@ -1109,7 +1163,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);

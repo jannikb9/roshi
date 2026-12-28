@@ -70,10 +70,10 @@ export function Scopes({ view }: { view: Exclude<View, "board"> }) {
   const none = listed.filter((id) => id === null).length;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-2.5 py-2">
-      <h2 className="px-2.5 py-1.5 text-[11.5px] text-fg-subtle">Problem spaces</h2>
+      <h2 className="px-2.5 py-1.5 text-[11.5px] text-fg-subtle">Topics</h2>
       {row("all", "All", undefined, !inFocus && !s.handWritten, listed.length, s.focusBoard)}
       {s.spaces.map((space) => row(space.id, space.name, space.color, inFocus === space.id, listed.filter((id) => id === space.id).length, () => s.focusSpace(space.id)))}
-      {view === "actions" && (none > 0 || s.handWritten) && row("none", "No problem space", undefined, s.handWritten, none, s.showHandWritten)}
+      {view === "actions" && (none > 0 || s.handWritten) && row("none", "No topic", undefined, s.handWritten, none, s.showHandWritten)}
     </div>
   );
 }

@@ -13,7 +13,7 @@ export const movedBy = (moving: Moving | null): CSSProperties | undefined => (mo
 export function startMove(press: ReactPointerEvent<HTMLElement>, what: { space: string } | { note: string }) {
   const on = press.target as Element;
   // With ⌃ it's a right click. Menus opened from in here are elsewhere on the page, and text being written is selected.
-  if (press.button !== 0 || press.ctrlKey || !press.currentTarget.contains(on) || on.closest("textarea")) return;
+  if (press.button !== 0 || press.ctrlKey || !press.currentTarget.contains(on) || on.closest("textarea, [contenteditable]")) return;
   const world = press.currentTarget.closest<HTMLElement>("[data-world]")!;
   const from = boardPoint(world, press.clientX, press.clientY);
   const { set, arrange } = useStore.getState();

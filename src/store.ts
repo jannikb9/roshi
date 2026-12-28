@@ -158,6 +158,8 @@ interface State {
   updateSpace: (id: string, change: Partial<Pick<Space, "name" | "question" | "color">>) => Promise<void>;
   updateArea: (id: string, change: Partial<Pick<Area, "name" | "icon" | "color">>) => Promise<void>;
   /** Takes its tasks along. */
+  /** Puts a topic before another in the sidebar, or with `null` after all of them. */
+  moveSpace: (id: string, before: string | null) => Promise<void>;
   moveArea: (id: string, to: Slot) => Promise<void>;
   updateTask: (id: string, change: Partial<Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt">>) => Promise<void>;
   deleteSpace: (id: string) => Promise<void>;
@@ -170,7 +172,6 @@ interface State {
   setTaskSchedule: (id: string, schedule: Schedule | null) => Promise<void>;
   /** Keeps a task from agents, or gives it back to them. */
   setTaskDisabled: (id: string, disabled: boolean) => Promise<void>;
-  setQueueGap: (minutes: number) => Promise<void>;
   setRunLimit: (limit: number) => Promise<void>;
   setRunExpiry: (minutes: number) => Promise<void>;
   /** Forgets the scheduled agent, which goes on until its schedule is deleted in Claude. */
@@ -231,6 +232,16 @@ function withMoved(s: Pick<State, "areas" | "tasks">, id: string, { spaceId, bef
   const index = areas.findIndex((a) => a.id === before);
   areas.splice(index < 0 ? areas.length : index, 0, { ...area, spaceId });
   return { areas, tasks: s.tasks.map((t) => (t.areaId === id ? { ...t, spaceId } : t)) };
+}
+
+/** The topics with one put before another, or with `null` after all of them. */
+function withMovedSpace(spaces: Space[], id: string, before: string | null): Space[] {
+  const space = spaces.find((sp) => sp.id === id);
+  if (!space) return spaces;
+  const rest = spaces.filter((sp) => sp.id !== id);
+  const index = rest.findIndex((sp) => sp.id === before);
+  rest.splice(index < 0 ? rest.length : index, 0, space);
+  return rest;
 }
 
 let logId = 0;
@@ -464,7 +475,7 @@ export const useStore = create<State>((set, get) => {
   dueAt: null,
   reading: false,
   actionAt: null,
-  settings: { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0 },
+  settings: { runLimit: 5, runExpiryMinutes: 240 },
   due: null,
   settingsOf: null,
   revisions: null,
@@ -692,7 +703,7 @@ export const useStore = create<State>((set, get) => {
   },
   edit: (editing) => set({ editing }),
   createSpace: async (at) => {
-    const space = await created(() => api.saveSpace(null, { name: "New problem space", question: "", color: "gray" }));
+    const space = await created(() => api.saveSpace(null, { name: "New topic", question: "", color: "gray" }));
     if (!space) return;
     const boxes = spaceBoxes();
     // Once they're where you put them, a new one goes below them all.
@@ -770,6 +781,18 @@ export const useStore = create<State>((set, get) => {
   },
   updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
   updateArea: (id, change) => update("areas", id, change, (area) => api.saveArea(id, area)),
+  moveSpace: async (id, before) => {
+    const { spaces } = get();
+    const index = spaces.findIndex((sp) => sp.id === id);
+    if (index < 0) return;
+    const back = spaces[index + 1]?.id ?? null;
+    set((s) => ({ spaces: withMovedSpace(s.spaces, id, before), saveError: null }));
+    try {
+      await inTurn(() => api.moveSpace(id, before));
+    } catch (e) {
+      set((s) => ({ spaces: withMovedSpace(s.spaces, id, back), saveError: `“${spaces[index].name}” wasn't moved: ${e}` }));
+    }
+  },
   moveArea: async (id, to) => {
     const { areas } = get();
     const area = areas.find((a) => a.id === id);
@@ -849,16 +872,6 @@ export const useStore = create<State>((set, get) => {
       set({ due });
     } catch (e) {
       set({ settings: before, saveError: `Couldn't change when runs expire: ${e}` });
-    }
-  },
-  setQueueGap: async (queueGapMinutes) => {
-    const before = get().settings;
-    set({ settings: { ...before, queueGapMinutes } });
-    try {
-      const due = await inTurn(() => api.setQueueGap(queueGapMinutes, get()));
-      set({ due });
-    } catch (e) {
-      set({ settings: before, saveError: `Couldn't change how often the queue goes on: ${e}` });
     }
   },
   forgetAgent: async () => {

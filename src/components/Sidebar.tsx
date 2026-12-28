@@ -1,13 +1,13 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Bot, CircleCheck, CircleDashed, CirclePause, Clock, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
 import { isTauri } from "../lib/api";
 import type { Space, Task } from "../types";
 import { CreateMenu, useCreateOnRightClick } from "./CreateMenu";
 import { Nav, Scopes, SidebarFoot } from "./Nav";
-import { Section } from "./Section";
+import { Section, SectionLine, type SectionSlot } from "./Section";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { CheckBox, RunnerIcon, runnerName, GroupIcon, Tooltip, TooltipLine } from "./ui";
 
@@ -26,7 +26,7 @@ function TrafficLights() {
  * The views, and under them what the one that's open can be narrowed to. For the board that's the
  * tasks, laid out as Piccolo lists pull requests: a section for each problem space, with a
  * filter and the Sections menu above them. Inside a section, tasks are grouped by area. What they
- * found is on the board.
+ * found is on the board. Dragging a section by its name puts it somewhere else among them.
  */
 export function Sidebar() {
   const view = useStore((s) => s.view);
@@ -34,7 +34,23 @@ export function Sidebar() {
   const tasks = useStore((s) => s.tasks);
   const createSpace = useStore((s) => s.createSpace);
   const rightClick = useCreateOnRightClick();
+  const moveSpace = useStore((s) => s.moveSpace);
   const [filter, setFilter] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  const [slot, setSlot] = useState<SectionSlot | null>(null);
+  /** Where a section goes at a point: past the middle of another, it goes after that one. */
+  const slotAt = (x: number, y: number, id: string): SectionSlot | null => {
+    const box = list.current!.getBoundingClientRect();
+    if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+    const sections = [...list.current!.querySelectorAll<HTMLElement>("[data-space]")];
+    const index = sections.findIndex((el) => {
+      const { top, height } = el.getBoundingClientRect();
+      return y < top + height / 2;
+    });
+    const before = sections[index]?.dataset.space ?? null;
+    const next = sections[sections.findIndex((el) => el.dataset.space === id) + 1]?.dataset.space ?? null;
+    return before === id || before === next ? null : { before };
+  };
   const running = tasks.filter((t) => t.status === "running");
 
   return (
@@ -64,10 +80,22 @@ export function Sidebar() {
             <SectionsMenu />
           </div>
           {/* Always scrolling keeps the room for the scrollbar, matched on the left, so rows stay as wide. */}
-          <div onContextMenu={rightClick.onContextMenu} className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
+          <div ref={list} onContextMenu={rightClick.onContextMenu} className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
             {spaces.map((space, index) => (
-              <SpaceSection key={space.id} space={space} index={index} filter={filter.trim().toLowerCase()} />
+              <SpaceSection
+                key={space.id}
+                space={space}
+                index={index}
+                filter={filter.trim().toLowerCase()}
+                drag={{ at: (x, y) => slotAt(x, y, space.id), show: setSlot, drop: ({ before }) => void moveSpace(space.id, before) }}
+                dropBefore={slot?.before === space.id}
+              />
             ))}
+            {slot?.before === null && (
+              <div className="relative">
+                <SectionLine className="-top-px" />
+              </div>
+            )}
           </div>
           {rightClick.menu}
           {/* Under the list rather than at its end, so it's in view however long the list is. */}
@@ -78,7 +106,7 @@ export function Sidebar() {
               className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-fg-muted hover:bg-bg-hover hover:text-fg"
             >
               <Plus className="size-3.5 text-fg-subtle" />
-              New problem space
+              New topic
               <kbd className="ml-auto font-sans text-[11px] text-fg-subtle">S</kbd>
             </button>
           </div>
@@ -163,7 +191,7 @@ function SectionsMenu() {
   );
 }
 
-function SpaceSection({ space, index, filter }: { space: Space; index: number; filter: string }) {
+function SpaceSection({ space, index, filter, ...dragging }: { space: Space; index: number; filter: string } & Pick<ComponentProps<typeof Section>, "drag" | "dropBefore">) {
   const areas = useStore((s) => s.areas);
   const tasks = useStore((s) => s.tasks);
   const items = useStore((s) => s.items);
@@ -187,8 +215,9 @@ function SpaceSection({ space, index, filter }: { space: Space; index: number; f
       active={active}
       collapsed={collapsed}
       onToggle={() => setCollapsed(!collapsed)}
+      {...dragging}
       actions={
-        <Tooltip label={<TooltipLine shortcut={String(index + 1)}>Show on the board</TooltipLine>}>
+        <Tooltip label={<TooltipLine shortcut={index < 9 ? String(index + 1) : null}>Show on the board</TooltipLine>}>
           <button
             type="button"
             aria-label={`Show ${space.name} on the board`}
@@ -287,7 +316,7 @@ function TaskRow({ task }: { task: Task }) {
           <span className="block h-full bg-accent transition-[width] duration-700" style={{ width: `${(task.done / task.total) * 100}%` }} />
         </span>
       )}
-      {task.agentPrompt && <Bot role="img" aria-label="Has an agent prompt" className={cn("absolute top-2.5 size-3.5 text-fg-subtle", unread ? "right-5" : "right-2")} />}
+      {task.agentPrompt && <Bot role="img" aria-label="Has instructions" className={cn("absolute top-2.5 size-3.5 text-fg-subtle", unread ? "right-5" : "right-2")} />}
       {unread && <span className="absolute top-3 right-2 size-1.5 rounded-full bg-news" aria-label="Reported something new" />}
     </button>
   );

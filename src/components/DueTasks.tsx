@@ -65,7 +65,6 @@ export function DueTasks() {
     const task = taskOf(one.taskId);
     return task ? [{ due: one, task }] : [];
   });
-  const pausedUntil = due && !("error" in due) ? due.pausedUntil : null;
   const slots = due && !("error" in due) ? due.slots : 0;
   const order = due && !("error" in due) ? due.order : null;
   const withoutPrompt = tasks.filter((t) => !t.agentPrompt && !t.disabled && (!inFocus || t.spaceId === inFocus)).length;
@@ -174,7 +173,6 @@ export function DueTasks() {
                   {order !== "manual" && " Drag a routine to put them in your own order."}
                 </p>
               )}
-              {pausedUntil && queue.length > 0 && <p className="px-2.5 pb-2 text-[12px] leading-[18px] text-fg-muted">The next one can start {dayAndTime(pausedUntil)}, as you set in Settings.</p>}
               {!due ? (
                 <p className="p-2.5 text-[13px] text-fg-subtle">Reading the queue…</p>
               ) : "error" in due ? (
@@ -182,7 +180,7 @@ export function DueTasks() {
                   {due.error}
                 </p>
               ) : queue.length ? (
-                <ol ref={list} aria-label="Routines with an agent prompt">
+                <ol ref={list} aria-label="Routines with instructions">
                   {queue.map(({ due: one, index, task }, i) => {
                     const waiting = index >= slots;
                     return (
@@ -210,7 +208,7 @@ export function DueTasks() {
                   })}
                 </ol>
               ) : (
-                <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has an agent prompt, no schedule and no open run.</p>
+                <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has instructions, no schedule and no open run.</p>
               )}
             </section>
 
@@ -237,7 +235,7 @@ export function DueTasks() {
             <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
               {withoutPrompt > 0 && (
                 <p className="mb-1.5">
-                  {plural(withoutPrompt, "routine")} without an agent prompt never {withoutPrompt === 1 ? "runs" : "run"}.
+                  {plural(withoutPrompt, "routine")} without instructions never {withoutPrompt === 1 ? "runs" : "run"}.
                 </p>
               )}
               <p>
@@ -504,7 +502,7 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
         {due.reports > 0 && <p className="tabular mt-1 text-[13px] leading-5 text-fg-muted">So far: {record(due)}.</p>}
         {task.notes && <Markdown text={task.notes} className="selectable mt-3 max-w-[70ch] text-[13px] leading-5 text-fg-muted" />}
         <div className="mt-5 mb-1.5 flex items-center justify-between">
-          <h3 className={title}>Agent prompt</h3>
+          <h3 className={title}>Instructions</h3>
           <Button className="text-fg-subtle" onClick={() => set({ promptOf: task.id })}>
             <Bot className="size-3.5" /> Edit
           </Button>

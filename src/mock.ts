@@ -466,7 +466,7 @@ export const items: Item[] = seeds.map(({ ago, state, unread, ...seed }) => ({
   thread: [],
 }));
 
-export const settings: Settings = { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0, agent: null };
+export const settings: Settings = { runLimit: 5, runExpiryMinutes: 240, agent: null };
 let dueOrder: DueOrder = "smart";
 /** The due tasks as you arranged them. Those it doesn't have come after. */
 let arranged: string[] = [];
@@ -524,8 +524,7 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
     all.unshift({ ...first, due: { ...first.due, explores: true } });
   }
   const open = queued.filter(isOpen).length;
-  const until = Math.max(0, ...queued.map((r) => r.startedAt)) + settings.queueGapMinutes * MIN - 5 * MIN;
-  return { scheduled, pausedUntil: settings.queueGapMinutes > 0 && until > now ? until : null, order, slots: Math.max(0, Math.min(settings.runLimit - open, all.length)), open, tasks: all.map((one) => one.due) };
+  return { scheduled, order, slots: Math.max(0, Math.min(settings.runLimit - open, all.length)), open, tasks: all.map((one) => one.due) };
 }
 
 export function arrangeDue(ids: string[]) {
@@ -639,7 +638,7 @@ let names = [
   { id: "2", name: "Mobile app" },
 ];
 let named = names.length;
-const empty = (): Closed => ({ board: { spaces: [], areas: [], tasks: [], runs: [], actionItems: [], notes: [], items: [], settings: { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0, agent: null } }, dueOrder: "smart", arranged: [], saved: [] });
+const empty = (): Closed => ({ board: { spaces: [], areas: [], tasks: [], runs: [], actionItems: [], notes: [], items: [], settings: { runLimit: 5, runExpiryMinutes: 240, agent: null } }, dueOrder: "smart", arranged: [], saved: [] });
 const closed: Record<string, Closed> = {
   2: {
     ...empty(),
@@ -648,7 +647,7 @@ const closed: Record<string, Closed> = {
       spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green", x: null, y: null }],
       tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", schedule: null, disabled: false, status: "new", done: 0, total: 0, unit: "", emits: [] })),
       runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
-      settings: { runLimit: 2, runExpiryMinutes: 240, queueGapMinutes: 0, agent: { pace: "once a day", connectedAt: start - DAY } },
+      settings: { runLimit: 2, runExpiryMinutes: 240, agent: { pace: "once a day", connectedAt: start - DAY } },
     },
   },
 };

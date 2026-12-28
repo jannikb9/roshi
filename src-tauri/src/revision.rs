@@ -70,6 +70,9 @@ struct SpaceRow {
     x: Option<i64>,
     #[serde(default)]
     y: Option<i64>,
+    /// Nor those from before topics had an order: with the same for all, they're in the one they were created in.
+    #[serde(default)]
+    position: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -225,7 +228,7 @@ impl Contents {
         let due_order: Option<String> = sql(conn.query_row("SELECT value FROM settings WHERE key = ?1", [crate::due::ORDER], |r| r.get(0)).optional())?;
         Ok(Self {
             spaces: all(conn, "SELECT * FROM spaces ORDER BY id", |r| {
-                Ok(SpaceRow { id: r.get("id")?, name: r.get("name")?, question: r.get("question")?, color: r.get("color")?, created_at: r.get("created_at")?, x: r.get("x")?, y: r.get("y")? })
+                Ok(SpaceRow { id: r.get("id")?, name: r.get("name")?, question: r.get("question")?, color: r.get("color")?, created_at: r.get("created_at")?, x: r.get("x")?, y: r.get("y")?, position: r.get("position")? })
             })?,
             groups: all(conn, "SELECT * FROM task_groups ORDER BY id", |r| {
                 Ok(GroupRow {
@@ -293,7 +296,7 @@ impl Contents {
         let groups: HashMap<i64, i64> = self.groups.iter().map(|g| (g.id, g.space_id)).collect();
         for task in &self.tasks {
             if task.group_id.is_some_and(|g| groups.get(&g) != Some(&task.space_id)) {
-                return Err("a routine is in a group of another problem space".into());
+                return Err("a routine is in a group of another topic".into());
             }
             if let Some(schedule) = &task.schedule {
                 schedule.checked()?;
@@ -337,7 +340,7 @@ impl Contents {
         // The rest goes with the problem spaces.
         tx.execute_batch("DELETE FROM action_items; DELETE FROM notes; DELETE FROM spaces;")?;
         for s in &self.spaces {
-            tx.execute("INSERT INTO spaces (id, name, question, color, created_at, x, y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![s.id, s.name, s.question, s.color, s.created_at, s.x, s.y])?;
+            tx.execute("INSERT INTO spaces (id, name, question, color, created_at, x, y, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![s.id, s.name, s.question, s.color, s.created_at, s.x, s.y, s.position])?;
         }
         for n in &self.notes {
             tx.execute("INSERT INTO notes (id, text, color, x, y, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![n.id, n.text, n.color, n.x, n.y, n.created_at])?;
@@ -673,13 +676,14 @@ mod tests {
         before.action_items.iter_mut().for_each(|item| item.labels.clear());
         before.runs.iter_mut().for_each(|run| run.memory = None);
         before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled) = (None, None, false));
-        before.spaces.iter_mut().for_each(|space| (space.x, space.y) = (None, None));
+        before.spaces.iter_mut().for_each(|space| (space.x, space.y, space.position) = (None, None, 0));
         before.notes.clear();
         let mut board = serde_json::to_value(&before).unwrap();
         board.as_object_mut().unwrap().remove("notes").unwrap();
         for space in board["spaces"].as_array_mut().unwrap() {
             space.as_object_mut().unwrap().remove("x").unwrap();
             space.as_object_mut().unwrap().remove("y").unwrap();
+            space.as_object_mut().unwrap().remove("position").unwrap();
         }
         for item in board["actionItems"].as_array_mut().unwrap() {
             item.as_object_mut().unwrap().remove("labels").unwrap();

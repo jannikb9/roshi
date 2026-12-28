@@ -47,7 +47,7 @@ export function CreateMenu() {
             New group
           </Item>
           <Item icon={Scan} shortcut="S" onClick={pick(createSpace)}>
-            New problem space
+            New topic
           </Item>
         </Popover.Content>
       </Popover.Portal>
@@ -128,7 +128,7 @@ export function useCreateOnRightClick(toBoard?: (x: number, y: number) => Point)
           )}
           {/* Between the others it goes where you clicked, but not on top of one. */}
           <Item icon={Scan} shortcut="S" onClick={pick(() => createSpace(spot.spaceId ? undefined : spot.at))}>
-            New problem space
+            New topic
           </Item>
         </Popover.Content>
       </Popover.Portal>

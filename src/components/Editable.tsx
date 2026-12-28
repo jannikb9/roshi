@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "../lib/utils";
+import { MarkdownField } from "./MarkdownField";
 
 /**
  * Text being written in place, in the type it's shown in: `className` is the shown text's. It saves
  * when it's left, with Return (⌘Return where Return starts a line) or by clicking elsewhere. Esc
- * leaves it as it was. Without `multiline` it's a name, which can't be empty.
+ * leaves it as it was. With `multiline` it's Markdown, and without it a name, which can't be empty.
  *
  * Inside a `data-editor`, moving on to another of its fields isn't leaving it.
  */
@@ -33,10 +34,13 @@ export function Editable({
   const field = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(value);
   const dropped = useRef(false);
+  const from = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!focus) return;
-    const el = field.current!;
+    const el = field.current;
+    // Markdown has a field of its own, which does this itself.
+    if (!el) return;
     // The board flies there itself if it has to.
     el.focus({ preventScroll: true });
     if (fresh) el.select();
@@ -48,6 +52,37 @@ export function Editable({
     const next = multiline ? text.trim() : text.replace(/\s+/g, " ").trim();
     if (next !== value && (multiline || next)) onSave(next);
   };
+  const leave = (to: EventTarget | null) => {
+    if (to instanceof Element && to.closest("[data-editor]")?.contains(from.current)) return;
+    onDone();
+  };
+  if (multiline)
+    return (
+      <div ref={from} onKeyDown={(e) => e.stopPropagation()} className={cn("grid grid-cols-1", className)}>
+        <MarkdownField
+          label={label}
+          value={value}
+          placeholder={placeholder}
+          focus={focus}
+          editing={() => !!focus}
+          onChange={setText}
+          onSubmit={() => {
+            dropped.current = true;
+            save();
+            onDone();
+          }}
+          onCancel={() => {
+            dropped.current = true;
+            onDone();
+          }}
+          onLeave={(to) => {
+            if (dropped.current) return;
+            save();
+            leave(to);
+          }}
+        />
+      </div>
+    );
   return (
     <textarea
       ref={field}

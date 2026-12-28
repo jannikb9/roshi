@@ -65,8 +65,6 @@ pub struct Scheduled {
 pub struct Due {
     /// Those with an agent prompt and a schedule. The due ones come first, and all of them by their time.
     pub scheduled: Vec<Scheduled>,
-    /// Until when agents get nothing from the queue, if one of its tasks started too recently: see `Settings::queue_gap_minutes`.
-    pub paused_until: Option<i64>,
     pub order: Order,
     /// How many of `tasks` are due: as many as more runs may be open. The others wait.
     pub slots: i64,
@@ -84,9 +82,6 @@ pub struct Settings {
     pub run_limit: i64,
     /// After how long a run in progress expires.
     pub run_expiry_minutes: i64,
-    /// How long after a task of the queue started the next one may, or 0 for whenever an agent asks. So
-    /// an agent can ask often, for the tasks with a schedule, and still do few of the others.
-    pub queue_gap_minutes: i64,
     /// The agent that's scheduled to do tasks by itself, unless there's none.
     pub agent: Option<Agent>,
 }
@@ -106,8 +101,6 @@ pub enum Next {
     Run(Task, Run),
     /// As many runs are open as may be.
     Full { open: i64, limit: i64 },
-    /// One of the queue started too recently.
-    Paused { until: i64 },
     /// No task has an agent prompt and no open run.
     Nothing,
 }
@@ -116,11 +109,6 @@ pub(crate) const ORDER: &str = "due_order";
 const RUN_LIMIT: (&str, i64) = ("run_limit", 5);
 const AGENT: &str = "agent";
 const RUN_EXPIRY: (&str, i64) = ("run_expiry_minutes", 4 * 60);
-const QUEUE_GAP: (&str, i64) = ("queue_gap_minutes", 0);
-/// Up to a week.
-pub const QUEUE_GAPS: std::ops::RangeInclusive<i64> = 0..=7 * 24 * 60;
-/// An agent that asks every two hours does so a little sooner or later each time, and still gets a task each time.
-const EARLY_MS: i64 = 5 * 60 * 1000;
 pub const RUN_LIMITS: std::ops::RangeInclusive<i64> = 1..=100;
 /// From ten minutes to a week.
 pub const RUN_EXPIRIES: std::ops::RangeInclusive<i64> = 10..=7 * 24 * 60;
@@ -202,7 +190,6 @@ impl Store {
         Ok(Settings {
             run_limit: self.setting(RUN_LIMIT.0)?.unwrap_or(RUN_LIMIT.1),
             run_expiry_minutes: self.setting(RUN_EXPIRY.0)?.unwrap_or(RUN_EXPIRY.1),
-            queue_gap_minutes: self.setting(QUEUE_GAP.0)?.unwrap_or(QUEUE_GAP.1),
             agent: self.setting(AGENT)?,
         })
     }
@@ -219,13 +206,6 @@ impl Store {
             return Err("A run can expire after ten minutes at the soonest, and a week at the latest".into());
         }
         self.set_setting(RUN_EXPIRY.0, &minutes)
-    }
-
-    pub fn set_queue_gap(&self, minutes: i64) -> Result<()> {
-        if !QUEUE_GAPS.contains(&minutes) {
-            return Err("The queue can wait for a week at most".into());
-        }
-        self.set_setting(QUEUE_GAP.0, &minutes)
     }
 
     /// Keeps that an agent is scheduled, and how often. One that says so again changed its pace.
@@ -304,19 +284,17 @@ impl Store {
         }
         scheduled.sort_by_key(|s| (!s.due, s.at, s.task.task_id));
         // Of the queue's tasks alone: the others come and go by themselves.
-        let (started, last_started, open): (i64, Option<i64>, i64) = sql(self.conn.query_row(
-            "SELECT COUNT(*), MAX(r.started_at),
+        let (started, open): (i64, i64) = sql(self.conn.query_row(
+            "SELECT COUNT(*),
                 COUNT(CASE WHEN r.completed_at IS NULL AND r.started_at > ?1 OR r.completed_at IS NOT NULL AND r.reviewed_at IS NULL THEN 1 END)
             FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.schedule IS NULL",
             [live],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         ))?;
-        let gap = settings.queue_gap_minutes * 60 * 1000;
-        let paused_until = last_started.map(|at| at + gap - EARLY_MS).filter(|until| gap > 0 && *until > now);
         let order = self.due_order()?;
         let tasks = arrange(all, order, now, started);
         let slots = (settings.run_limit - open).clamp(0, tasks.len() as i64);
-        Ok(Due { scheduled, paused_until, order, slots, open, tasks })
+        Ok(Due { scheduled, order, slots, open, tasks })
     }
 
     /// Puts the due tasks in your own order, which from then on is the one they're in.
@@ -339,10 +317,7 @@ impl Store {
             (Some(scheduled), _) => scheduled.task.task_id,
             (None, None) => return Ok(Next::Nothing),
             (None, Some(_)) if due.slots == 0 => return Ok(Next::Full { open: due.open, limit: self.settings()?.run_limit }),
-            (None, Some(next)) => match due.paused_until {
-                Some(until) => return Ok(Next::Paused { until }),
-                None => next.task_id,
-            },
+            (None, Some(next)) => next.task_id,
         };
         let run = begin_run(&tx, id, &model)?;
         let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [id], task_from_row))?;
@@ -357,7 +332,7 @@ impl Store {
         let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
         let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [id], task_from_row).optional())?.ok_or_else(|| format!("There's no routine {id}"))?;
         if task.agent_prompt.is_empty() {
-            return Err(format!("“{}” has no agent prompt, which says how to do it", task.title));
+            return Err(format!("“{}” has no instructions, which say how to do it", task.title));
         }
         if task.disabled {
             return Err(format!("“{}” is disabled. Enable it in Roshi to run it", task.title));
@@ -419,15 +394,6 @@ pub async fn set_run_limit(workspace: i64, limit: i64) -> Result<Due> {
 pub async fn set_run_expiry(workspace: i64, minutes: i64) -> Result<Due> {
     with_store(workspace, move |s| {
         s.set_run_expiry(minutes)?;
-        s.due()
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn set_queue_gap(workspace: i64, minutes: i64) -> Result<Due> {
-    with_store(workspace, move |s| {
-        s.set_queue_gap(minutes)?;
         s.due()
     })
     .await
@@ -574,7 +540,7 @@ mod tests {
         store.set_run_reviewed(run.id, true).unwrap();
         assert!(store.start_task(b, " ").is_err());
         assert!(store.start_task(b, "m").is_ok());
-        assert!(store.start_task(bare, "m").unwrap_err().contains("no agent prompt"));
+        assert!(store.start_task(bare, "m").unwrap_err().contains("no instructions"));
         assert!(store.start_task(999, "m").is_err());
         assert_eq!(store.board().unwrap().runs.len(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -627,7 +593,7 @@ mod tests {
         let (dir, store) = fixture("limit");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
         let tasks: Vec<i64> = (0..4).map(|i| store.save_task(None, space, None, &format!("T{i}"), "", "Do it").unwrap().id).collect();
-        assert_eq!(store.settings().unwrap(), Settings { run_limit: 5, run_expiry_minutes: 240, queue_gap_minutes: 0, agent: None });
+        assert_eq!(store.settings().unwrap(), Settings { run_limit: 5, run_expiry_minutes: 240, agent: None });
         store.set_run_limit(2).unwrap();
         let due = store.due().unwrap();
         assert_eq!((due.slots, due.open, due.tasks.len()), (2, 0, 4));
@@ -657,7 +623,7 @@ mod tests {
 
         assert!(store.set_run_limit(0).is_err());
         assert!(store.set_run_expiry(5).is_err());
-        assert_eq!(store.board().unwrap().settings, Settings { run_limit: 2, run_expiry_minutes: 60, queue_gap_minutes: 0, agent: None });
+        assert_eq!(store.board().unwrap().settings, Settings { run_limit: 2, run_expiry_minutes: 60, agent: None });
         assert_eq!(tasks.len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -714,27 +680,6 @@ mod tests {
         assert!(!ids(&due).contains(&queued));
         assert!(store.set_task_schedule(999, None).is_err());
         assert!(store.set_task_schedule(plan, Some(&Schedule { days: vec![], times: vec![] })).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_queue_can_go_slower_than_agents_ask() {
-        let (dir, store) = fixture("gap");
-        let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
-        let (_, _, watch) = (task("A"), task("B"), task("Watch"));
-        store.set_task_schedule(watch, Some(&daily(1))).unwrap();
-        store.set_queue_gap(120).unwrap();
-        let first = started(store.next_task("m").unwrap()).1;
-        assert!(matches!(store.next_task("m").unwrap(), Next::Paused { until } if until > now_ms()));
-        // What has a schedule doesn't wait for that.
-        store.conn.execute("UPDATE tasks SET scheduled_at = 0 WHERE id = ?1", [watch]).unwrap();
-        assert_eq!(started(store.next_task("m").unwrap()).0.id, watch);
-        // Nor does the queue wait for it, and asked a minute early, it's close enough.
-        store.conn.execute("UPDATE runs SET started_at = ?2 WHERE id = ?1", params![first.id, now_ms() - 119 * 60 * 1000]).unwrap();
-        assert_eq!(store.due().unwrap().paused_until, None);
-        started(store.next_task("m").unwrap());
-        assert!(store.set_queue_gap(-1).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

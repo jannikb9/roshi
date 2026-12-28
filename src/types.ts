@@ -267,8 +267,6 @@ export interface Settings {
   runLimit: number;
   /** After how long a run in progress expires, and its task is due again. */
   runExpiryMinutes: number;
-  /** How long after a routine of the queue started the next one may, or 0 for whenever an agent asks. */
-  queueGapMinutes: number;
   /** The agent that's scheduled to do tasks by itself, or `null` for none. Nothing until it's read. */
   agent?: ScheduledAgent | null;
 }
@@ -291,8 +289,6 @@ export interface ScheduledTask extends DueTask {
 export interface Due {
   /** Those with an agent prompt and a schedule. The due ones come first, and all of them by their time. */
   scheduled: ScheduledTask[];
-  /** Until when agents get nothing from the queue, if one of its tasks started too recently. */
-  pausedUntil: number | null;
   order: DueOrder;
   /** How many of `tasks` are due: as many as more runs may be open. The others wait. */
   slots: number;

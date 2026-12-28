@@ -121,6 +121,9 @@ export const api = {
   saveSpace: async (id: string | null, { name, question, color }: Pick<Space, "name" | "question" | "color">): Promise<Space> =>
     isTauri ? toSpace(await invoke("save_space", { id: num(id), name, question, color })) : { id: mockId(id), name, question, color, x: null, y: null },
 
+  /** Without `before` it goes after the other topics. */
+  moveSpace: async (id: string, before: string | null): Promise<void> => (isTauri ? invoke("move_space", { id: num(id), before: num(before) }) : undefined),
+
   /** Puts problem spaces and notes somewhere on the board. */
   arrange: async (spaces: Position[], notes: Position[]): Promise<void> => {
     const rows = (all: Position[]) => all.map((p) => ({ ...p, id: num(p.id) }));
@@ -243,12 +246,6 @@ export const api = {
   setRunExpiry: async (minutes: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
     if (isTauri) return toDue(await invoke("set_run_expiry", { minutes }));
     mock.settings.runExpiryMinutes = minutes;
-    return mock.due(sample);
-  },
-
-  setQueueGap: async (minutes: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
-    if (isTauri) return toDue(await invoke("set_queue_gap", { minutes }));
-    mock.settings.queueGapMinutes = minutes;
     return mock.due(sample);
   },
 

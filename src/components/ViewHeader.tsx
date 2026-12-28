@@ -8,14 +8,14 @@ export function ViewHeader({ title, children }: { title: string; children: React
   const space = useStore((s) => s.spaces.find((sp) => sp.id === focusedSpace(s)));
   const handWritten = useStore((s) => s.handWritten);
   const showAll = useStore((s) => s.focusBoard);
-  const only = space?.name ?? (handWritten ? "No problem space" : null);
+  const only = space?.name ?? (handWritten ? "No topic" : null);
   return (
     <header data-tauri-drag-region className="flex h-13 shrink-0 items-center gap-3 border-b border-border-subtle px-5">
       <h1 className="shrink-0 text-[14px] font-semibold text-fg">{title}</h1>
       {only && (
         <button
           type="button"
-          aria-label={`Only ${only}. Show all problem spaces`}
+          aria-label={`Only ${only}. Show all topics`}
           onClick={showAll}
           className="flex h-6 min-w-0 items-center gap-1.5 rounded-full border border-border px-2 text-[12px] text-fg-muted hover:border-border-strong hover:bg-bg-hover"
         >

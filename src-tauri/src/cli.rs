@@ -15,7 +15,7 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
 
   roshi routine next --model <model> [--workspace <number>] [--json]
       Starts a run of the next routine and prints what to do, with the run's number and what the
-      routine's problem space is about. If earlier runs of the routine left a memory, it prints that too.
+      routine's topic is about. If earlier runs of the routine left a memory, it prints that too.
       A routine whose scheduled time has come goes first, then the one on top of the queue.
       Prints that nothing is due when no scheduled time has come and the queue has nothing to give: as many
       runs are open as you allow, every routine in it has an open run, or the last one started too
@@ -156,15 +156,6 @@ fn next(words: &[&str]) -> Result<()> {
             }
             return Ok(());
         }
-        Next::Paused { until } => {
-            if json {
-                println!("{}", json!({ "run": null, "why": "paused", "until": until }));
-            } else {
-                let minutes = (until - now_ms()).max(0) / 60_000 + 1;
-                println!("Nothing is due: a routine of the queue started recently, and the next one may in {minutes} min.");
-            }
-            return Ok(());
-        }
         Next::Nothing => {
             if json {
                 println!("{}", json!({ "run": null, "why": "nothing" }));
@@ -228,12 +219,12 @@ fn whereabouts(store: &Store, task: &Task) -> Result<(String, String, Option<Str
 /// What an agent reads: what the task is about, how to do it, what earlier runs left for it, and how to hand it in.
 fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&str>, memory: Option<&str>) -> String {
     let mut text = format!("Run {run} of “{}”\n", task.title);
-    text += &format!("Problem space: {space}\n");
+    text += &format!("Topic: {space}\n");
     if let Some(group) = group {
         text += &format!("Group: {group}\n");
     }
     if !description.is_empty() {
-        text += &format!("\nAbout the problem space:\n{description}\n");
+        text += &format!("\nAbout the topic:\n{description}\n");
     }
     text += &format!("\nWhat to do:\n{}\n", task.agent_prompt);
     if !task.notes.is_empty() {
@@ -389,9 +380,9 @@ mod tests {
             brief(&task, &run_name(FIRST, run.id), &space, &description, group.as_deref(), None)
         };
         let text = read(space.id);
-        assert!(text.contains("Problem space: Activation\n\nAbout the problem space:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
+        assert!(text.contains("Topic: Activation\n\nAbout the topic:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
         let text = read(bare.id);
-        assert!(text.contains("Problem space: Payment\n\nWhat to do:\nMake a chart.\n"), "{text}");
+        assert!(text.contains("Topic: Payment\n\nWhat to do:\nMake a chart.\n"), "{text}");
         drop(store);
         let _ = std::fs::remove_file(&path);
     }

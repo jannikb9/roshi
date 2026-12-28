@@ -318,3 +318,93 @@
     transform: scale(0.92) translateY(6px);
   }
 }
+
+/* Markdown as it's written (see liveMarkdown.ts), looking as it does once it's shown (see Markdown.tsx). */
+.markdown-field {
+  .cm-editor {
+    min-width: 0;
+    min-height: 0;
+    outline: none;
+  }
+  .cm-editor .cm-scroller {
+    flex: 1;
+    align-items: stretch !important;
+    font-family: inherit;
+    line-height: inherit;
+  }
+  .cm-editor .cm-content {
+    padding: 0;
+    caret-color: var(--fg);
+    outline: none;
+  }
+  .cm-editor .cm-line {
+    padding: 0;
+  }
+  .cm-editor .cm-placeholder {
+    color: var(--fg-faint);
+  }
+  .md-strong,
+  .md-heading {
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .md-em {
+    font-style: italic;
+  }
+  .md-del {
+    text-decoration: line-through;
+  }
+  .md-link {
+    text-decoration: underline;
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 2px;
+  }
+  .md-code {
+    border-radius: 5px;
+    background: var(--bg-active);
+    padding: 1px 4px;
+    font-family: var(--font-mono);
+    font-size: 85%;
+  }
+  .cm-editor .cm-line.md-pre {
+    background: var(--bg-raised);
+    padding: 0 10px;
+    font-family: var(--font-mono);
+    font-size: 85%;
+  }
+  .cm-editor .cm-line.md-table {
+    font-family: var(--font-mono);
+    font-size: 85%;
+  }
+  .cm-editor .cm-line.md-quote {
+    border-left: 2px solid var(--border);
+    padding-left: 10px;
+  }
+  .md-marker {
+    display: inline-block;
+    box-sizing: border-box;
+    min-width: 18px;
+    margin-left: -18px;
+    padding-right: 4px;
+    white-space: nowrap;
+  }
+  .md-check {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    vertical-align: -2px;
+    cursor: default;
+  }
+  .md-check[aria-checked="true"] {
+    border-color: var(--accent);
+    background: var(--accent) url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>') center / 10px no-repeat;
+  }
+  .md-rule {
+    display: inline-block;
+    width: 100%;
+    border-top: 1px solid var(--border);
+    vertical-align: middle;
+  }
+}

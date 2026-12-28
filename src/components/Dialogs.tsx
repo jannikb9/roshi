@@ -1,9 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { hasAgents, useStore } from "../store";
 import type { Task } from "../types";
-import { Markdown } from "./Markdown";
+import { MarkdownField } from "./MarkdownField";
 import { Button, Kbd } from "./ui";
 
 /** Whether something is being written in place: then Esc only ends that. */
@@ -41,7 +41,7 @@ const create: [string, [string[], string][]] = [
   [
     [["R"], "New routine"],
     [["G"], "New group"],
-    [["S"], "New problem space"],
+    [["S"], "New topic"],
   ],
 ];
 
@@ -50,9 +50,9 @@ const move: [string[], string][] = [
   [["B"], "Board"],
   [["Q"], "Queue"],
   [["T"], "Tasks"],
-  [["]", "["], "Next or previous problem space"],
-  [["1", "…", "9"], "Go to a problem space"],
-  [["0"], "All problem spaces"],
+  [["]", "["], "Next or previous topic"],
+  [["1", "…", "9"], "Go to a topic, in the order of the sidebar"],
+  [["0"], "All topics"],
   [["Esc"], "Step out"],
   [["H"], "Run history"],
   [["F"], "Report in full width, in the queue"],
@@ -112,7 +112,7 @@ export function ShortcutsDialog() {
   );
 }
 
-/** Where a task's agent prompt is written. Its Markdown shows formatted until you click into it, as a description's does. */
+/** Where a task's instructions are written. Its Markdown shows formatted as you write it, as a description's does. */
 export function AgentPromptDialog() {
   const task = useStore((s) => s.tasks.find((t) => t.id === s.promptOf));
   return task ? <AgentPrompt key={task.id} task={task} /> : null;
@@ -132,7 +132,7 @@ function AgentPrompt({ task }: { task: Task }) {
     else close();
   };
   return (
-    <Sheet open onClose={close} keep title="Agent prompt" className="flex max-h-[85vh] w-[600px] max-w-[calc(100vw-32px)] flex-col">
+    <Sheet open onClose={close} keep title="Instructions" className="flex max-h-[85vh] w-[600px] max-w-[calc(100vw-32px)] flex-col">
       <p className="mt-0.5 truncate text-[12px] text-fg-subtle">{task.title}</p>
       <PromptField text={text} onChange={setText} onSave={() => void save()} />
       {failed && saveError && <p role="alert" className="mt-2 text-[12px] break-words text-del">{saveError}</p>}
@@ -146,73 +146,30 @@ function AgentPrompt({ task }: { task: Task }) {
   );
 }
 
-const promptBox = "selectable min-h-0 flex-1 rounded-md border border-border bg-bg-inset px-3 py-2.5 text-[13px] leading-5 outline-none focus:border-accent";
-
 /** A part of its own because the dialog's content comes after the dialog: only then is there something to focus. */
 function PromptField({ text, onChange, onSave }: { text: string; onChange: (text: string) => void; onSave: () => void }) {
-  const [writing, setWriting] = useState(!text);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const shown = useRef<HTMLDivElement>(null);
-  /** How far it was scrolled when writing started, to go on from there. */
-  const scrolled = useRef(0);
-  useEffect(() => {
-    if (writing) {
-      const el = field.current!;
-      el.focus({ preventScroll: true });
-      el.setSelectionRange(el.value.length, el.value.length);
-      el.scrollTop = scrolled.current;
-    } else if (document.activeElement === document.body) {
-      shown.current!.focus({ preventScroll: true });
-    }
-  }, [writing]);
-  const write = () => {
-    scrolled.current = shown.current!.scrollTop;
-    setWriting(true);
-  };
-  /** Nothing to show formatted: then it stays a field. */
-  const stopWriting = () => text.trim() && setWriting(false);
+  const [before] = useState(text);
+  const box = useRef<HTMLDivElement>(null);
   return (
     <div
-      className="mt-3 flex h-80 min-h-24 flex-col"
-      onKeyDown={(e) => {
-        if (e.key !== "Enter" || !e.metaKey || e.nativeEvent.isComposing) return;
-        e.preventDefault();
-        onSave();
-      }}
+      ref={box}
+      tabIndex={-1}
+      // Once the field is left. In it, the field has seen it already.
+      onKeyDown={(e) => e.key === "Enter" && e.metaKey && !e.defaultPrevented && onSave()}
+      className="mt-3 flex h-80 min-h-24 flex-col outline-none"
     >
-      {writing ? (
-        <textarea
-          ref={field}
-          // With something written, Esc shows it formatted, and only then closes the dialog.
-          data-editing={text.trim() ? true : undefined}
-          aria-label="Agent prompt"
-          value={text}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={(e) => {
-            // Still the active one: it's the window that was left, and writing goes on after.
-            if (document.activeElement !== e.currentTarget) stopWriting();
-          }}
-          onKeyDown={(e) => e.key === "Escape" && !e.nativeEvent.isComposing && stopWriting()}
-          placeholder="How should an agent do this routine?"
-          className={cn(promptBox, "resize-none text-fg placeholder:text-fg-faint")}
-        />
-      ) : (
-        <div
-          ref={shown}
-          role="button"
-          tabIndex={0}
-          aria-label="Edit agent prompt"
-          onClick={write}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.metaKey) return;
-            e.preventDefault();
-            write();
-          }}
-          className={cn(promptBox, "cursor-text overflow-y-auto text-fg-muted")}
-        >
-          <Markdown text={text} />
-        </div>
-      )}
+      <MarkdownField
+        label="Instructions"
+        value={text}
+        placeholder="How should an agent do this routine?"
+        focus
+        // With something changed, Esc leaves the field, and only then closes the dialog.
+        editing={(now) => now.trim() !== before.trim()}
+        onChange={onChange}
+        onSubmit={onSave}
+        onCancel={() => box.current!.focus()}
+        className="min-h-0 flex-1 rounded-md border border-border bg-bg-inset px-3 py-2.5 text-[13px] leading-5 text-fg-muted focus-within:border-accent"
+      />
     </div>
   );
 }

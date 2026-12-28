@@ -12,8 +12,9 @@ import { BoardMenu, DeleteItem, LookPicker, MenuLine } from "./LookMenu";
 import { firstLine, Markdown } from "./Markdown";
 import { Note } from "./Note";
 import { Column, NoGroupStrip, TaskCard } from "./TaskCard";
-import { Button, GroupIcon, IconButton, RunnerIcon, runnerName } from "./ui";
+import { Button, GroupIcon, IconButton, RunnerIcon, runnerName, Tooltip } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
+import { SpaceDot } from "./ViewHeader";
 
 /** The board's position: where the world's origin is in the viewport, and its scale. */
 interface View {
@@ -27,6 +28,11 @@ const MAX_ZOOM = 2;
 /** Below this, text is too small to write in. */
 const READABLE_ZOOM = 0.5;
 const clamp = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
+/** `k` zoomed by a factor, stopping at 100% rather than going past it. From what already reads as 100% it goes on. */
+const zoomStep = (k: number, factor: number) => {
+  const to = clamp(k * factor);
+  return Math.round(k * 100) !== 100 && k < 1 !== to < 1 ? 1 : to;
+};
 
 /** `v` zoomed to `k`, with the point at `px`, `py` of the viewport staying where it is. */
 const zoomed = (v: View, k: number, px: number, py: number): View => ({ k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k });
@@ -86,15 +92,15 @@ function useView() {
   const zoomAt = useCallback(
     (factor: number, px: number, py: number) => {
       land();
-      show(zoomed(now.current, clamp(now.current.k * factor), px, py));
+      show(zoomed(now.current, zoomStep(now.current.k, factor), px, py));
     },
     [land, show],
   );
-  /** Flies to a zoom around a point. Pressed again meanwhile, it adds to where the flight is going. */
+  /** Flies to a zoom around a point, worked out from the zoom there is, or from where a flight under way is going. */
   const flyZoom = useCallback(
-    (factor: number, px: number, py: number) => {
+    (to: (k: number) => number, px: number, py: number) => {
       const going = flight.current?.to ?? now.current;
-      fly(zoomed(going, clamp(going.k * factor), px, py));
+      fly(zoomed(going, to(going.k), px, py));
     },
     [fly],
   );
@@ -230,9 +236,9 @@ export function Board() {
     pan(e.clientX - from.x, e.clientY - from.y);
   };
 
-  const zoomBy = (factor: number) => {
+  const zoomTo = (to: (k: number) => number) => {
     const vp = viewport.current!;
-    flyZoom(factor, vp.clientWidth / 2, vp.clientHeight / 2);
+    flyZoom(to, vp.clientWidth / 2, vp.clientHeight / 2);
   };
 
   // The dot grid keeps a readable pitch at any zoom.
@@ -262,8 +268,8 @@ export function Board() {
       >
         {/* Wraps like text: spaces fill a row, then the next. Each is as tall as its longest lane. Those put somewhere take no part in it. */}
         <div className="flex w-fit max-w-full flex-wrap items-start gap-x-16 gap-y-24 p-10 pt-20">
-          {spaces.map((space, index) => (
-            <Section key={space.id} space={space} index={index} push={push.ofSpace(space)} dimmed={inFocus !== null && inFocus !== space.id} />
+          {spaces.map((space) => (
+            <Section key={space.id} space={space} push={push.ofSpace(space)} dimmed={inFocus !== null && inFocus !== space.id} />
           ))}
         </div>
         {notes.map((note) => (
@@ -275,10 +281,10 @@ export function Board() {
 
       {(loadError || (loaded && !spaces.length && !notes.length)) && (
         <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 text-center">
-          <p className={cn("max-w-80 text-[13px]", loadError ? "text-del" : "text-fg-subtle")}>{loadError ?? "A problem space holds the routines about one question. Create the first to start the board."}</p>
+          <p className={cn("max-w-80 text-[13px]", loadError ? "text-del" : "text-fg-subtle")}>{loadError ?? "A topic holds the routines about one question. Create the first to start the board."}</p>
           {!loadError && (
             <Button data-controls variant="primary" className="pointer-events-auto" onClick={() => void createSpace()}>
-              New problem space
+              New topic
             </Button>
           )}
         </div>
@@ -292,11 +298,15 @@ export function Board() {
       )}
 
       <div data-controls className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border border-border bg-bg-raised p-1 shadow-lg shadow-black/20">
-        <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
+        <IconButton label="Zoom out" onClick={() => zoomTo((k) => zoomStep(k, 1 / 1.25))}>
           <Minus className="size-3.5" />
         </IconButton>
-        <span className="tabular w-10 text-center text-[11px] text-fg-subtle">{Math.round(view.k * 100)}%</span>
-        <IconButton label="Zoom in" onClick={() => zoomBy(1.25)}>
+        <Tooltip label="Zoom to 100%">
+          <button type="button" aria-label={`Zoom to 100%, now ${Math.round(view.k * 100)}%`} onClick={() => zoomTo(() => 1)} className="tabular h-6 w-10 rounded-md text-center text-[11px] text-fg-subtle transition-colors hover:bg-bg-hover hover:text-fg">
+            {Math.round(view.k * 100)}%
+          </button>
+        </Tooltip>
+        <IconButton label="Zoom in" onClick={() => zoomTo((k) => zoomStep(k, 1.25))}>
           <Plus className="size-3.5" />
         </IconButton>
         <span className="mx-0.5 h-4 w-px bg-border" />
@@ -309,7 +319,7 @@ export function Board() {
 }
 
 /** A problem space: a labelled frame with its tasks in no group, then a lane per area. Kept as it is while the board moves. */
-const Section = memo(function Section({ space, index, push, dimmed }: { space: Space; index: number; push: number; dimmed: boolean }) {
+const Section = memo(function Section({ space, push, dimmed }: { space: Space; push: number; dimmed: boolean }) {
   const areas = useStore((s) => s.areas);
   const items = useStore((s) => s.items);
   const tasks = useStore((s) => s.tasks);
@@ -337,7 +347,7 @@ const Section = memo(function Section({ space, index, push, dimmed }: { space: S
       )}
       style={{ ...(space.x !== null && { left: space.x, top: space.y! + push }), ...movedBy(moving) }}
     >
-      <SpaceLabel space={space} index={index} focused={focused} groups={lanes.length} tasks={mine.length}>
+      <SpaceLabel space={space} focused={focused} groups={lanes.length} tasks={mine.length}>
         {open.length === 0 ? plural(mine.length, "routine") : `${plural(problems, "problem")} · ${plural(open.length - problems, "finding")}`}
       </SpaceLabel>
       <Description space={space} />
@@ -378,11 +388,11 @@ const Section = memo(function Section({ space, index, push, dimmed }: { space: S
 });
 
 /**
- * A problem space's number, name and count. It keeps its size on screen however far out the board is
- * zoomed, as Figma's do. The number opens its color; the name flies there, and once there is written in.
+ * A problem space's number, name and count. It shrinks as the board is zoomed out, but slower than
+ * what's in the problem space, so that it can still be read. The number opens its color; the name flies there, and once there is written in.
  * Dragging any of it moves the problem space.
  */
-function SpaceLabel({ space, index, focused, groups, tasks, children }: { space: Space; index: number; focused: boolean; groups: number; tasks: number; children: string }) {
+function SpaceLabel({ space, focused, groups, tasks, children }: { space: Space; focused: boolean; groups: number; tasks: number; children: string }) {
   const focusSpace = useStore((s) => s.focusSpace);
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateSpace);
@@ -391,18 +401,18 @@ function SpaceLabel({ space, index, focused, groups, tasks, children }: { space:
   const name = "text-[16px] leading-6 font-semibold";
   const inIt = [groups > 0 && plural(groups, "group"), tasks > 0 && plural(tasks, "routine")].filter(Boolean).join(" and ");
   return (
-    <div data-card onPointerDown={(e) => startMove(e, { space: space.id })} className="absolute bottom-full left-0 mb-2 flex origin-bottom-left items-center gap-1 whitespace-nowrap" style={{ transform: "scale(max(1, calc(0.8 / var(--k))))" }}>
+    <div data-card onPointerDown={(e) => startMove(e, { space: space.id })} className="absolute bottom-full left-0 mb-2 flex origin-bottom-left items-center gap-1 whitespace-nowrap" style={{ transform: "scale(max(1, pow(var(--k), -0.5)))" }}>
       <BoardMenu
         label={`Color of ${space.name}`}
-        trigger={index + 1}
-        className="tabular grid h-5 min-w-5 place-items-center rounded-md bg-look-soft px-1 text-[11px] font-semibold text-look hover:ring-1 hover:ring-look"
+        trigger={<SpaceDot color={space.color} className="size-2.5" />}
+        className="grid size-5 shrink-0 place-items-center rounded-md bg-look-soft hover:ring-1 hover:ring-look"
       >
         {() => (
           <>
             <LookPicker color={space.color} onChange={(look) => void update(space.id, look)} />
             <MenuLine />
             <DeleteItem
-              label="Delete problem space"
+              label="Delete topic"
               warning={inIt && `This also deletes its ${inIt}. It can't be undone.`}
               onDelete={() => void remove(space.id)}
             />
@@ -411,7 +421,7 @@ function SpaceLabel({ space, index, focused, groups, tasks, children }: { space:
       </BoardMenu>
       {editing ? (
         <Editable
-          label="Name of the problem space"
+          label="Name of the topic"
           value={space.name}
           focus
           fresh={editing.fresh}
@@ -594,7 +604,7 @@ function Lane({ area }: { area: Area }) {
             <>
               <LookPicker color={area.color} icon={area.icon} onChange={(look) => void update(area.id, look)} />
               <MenuLine />
-              <DeleteItem label="Delete group" warning={mine.length > 0 ? "Its routines stay in the problem space, in no group." : undefined} onDelete={() => void remove(area.id)} />
+              <DeleteItem label="Delete group" warning={mine.length > 0 ? "Its routines stay in the topic, in no group." : undefined} onDelete={() => void remove(area.id)} />
             </>
           )}
         </BoardMenu>

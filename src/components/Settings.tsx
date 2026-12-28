@@ -18,6 +18,7 @@ const sections: [SettingsSection, string, typeof Plug][] = [
 /** How agents get tasks in the workspace that's open, and the services Roshi works with. */
 export function Settings() {
   const section = useStore((s) => s.settingsOf);
+  const workspace = useStore((s) => s.workspace);
   const set = useStore((s) => s.set);
   if (!section) return null;
   const close = () => set({ settingsOf: null });
@@ -25,6 +26,7 @@ export function Settings() {
     <Sheet open onClose={close} title="Settings" className="flex h-[min(560px,85vh)] w-[min(760px,calc(100vw-48px))] flex-col">
       <div className="mt-3 -mx-5 -mb-5 flex min-h-0 flex-1 border-t border-border-subtle">
         <nav aria-label="Settings" className="w-44 shrink-0 border-r border-border-subtle p-2">
+          <WorkspacePicker />
           {sections.map(([value, label, Icon]) => (
             <button
               key={value}
@@ -37,10 +39,13 @@ export function Settings() {
             </button>
           ))}
         </nav>
-        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">{section === "general" ? <General /> : <Integrations />}</div>
+        {/* Another workspace's start afresh: what they show of Linear has to be read again. */}
+        <div key={workspace} className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+          {section === "general" ? <General /> : <Integrations />}
+        </div>
       </div>
       <SaveError />
-      {/* Last, so that the dialog opens with the sections in focus. */}
+      {/* Last, so that the dialog opens with the workspace or the sections in focus. */}
       <IconButton label="Close" shortcut="Esc" className="absolute top-4 right-4" onClick={close}>
         <X className="size-4" />
       </IconButton>
@@ -48,46 +53,46 @@ export function Settings() {
   );
 }
 
+/** Whose settings these are. Picking another workspace opens it, behind the dialog too. */
+function WorkspacePicker() {
+  const workspace = useStore((s) => s.workspace);
+  const workspaces = useStore((s) => s.workspaces);
+  const open = useStore((s) => s.openWorkspace);
+  if (workspaces.length < 2) return null;
+  return (
+    <label className="mb-2 block border-b border-border-subtle px-2 pt-1 pb-3">
+      <span className={cn(heading, "mb-1.5 block")}>Workspace</span>
+      <select
+        value={workspace}
+        onChange={(e) => {
+          const el = e.currentTarget;
+          // Opening one takes the focus from whatever has it.
+          void open(e.target.value).then(() => el.focus());
+        }}
+        className="h-7 w-full min-w-0 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg"
+      >
+        {workspaces.map((w) => (
+          <option key={w.id} value={w.id}>
+            {w.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 const heading = "text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none";
 const note = "mt-1.5 max-w-[60ch] text-[12px] leading-[18px] text-fg-subtle";
-
-/** The least time between two routines of the queue, in minutes. */
-const queueGaps: [number, string][] = [
-  [0, "each time the agent looks"],
-  [120, "every 2 hours at most"],
-  [240, "every 4 hours at most"],
-  [480, "every 8 hours at most"],
-  [1440, "once a day at most"],
-  [10080, "once a week at most"],
-];
 
 function General() {
   const settings = useStore((s) => s.settings);
   const setRunLimit = useStore((s) => s.setRunLimit);
   const setRunExpiry = useStore((s) => s.setRunExpiry);
-  const setQueueGap = useStore((s) => s.setQueueGap);
-  const workspace = useStore((s) => s.workspaces.find((w) => w.id === s.workspace)!);
   return (
     <section>
       <h3 className={heading}>Agents</h3>
-      <p className={note}>These are for the workspace “{workspace.name}”. Each has its own agent and limits.</p>
       <ScheduledAgent />
-      <label className="mt-5 flex items-center gap-2 text-[13px] text-fg-muted">
-        Take a routine from the queue
-        <select
-          value={settings.queueGapMinutes}
-          onChange={(e) => void setQueueGap(Number(e.target.value))}
-          className="h-7 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted"
-        >
-          {queueGaps.map(([minutes, label]) => (
-            <option key={minutes} value={minutes}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p className={note}>Routines on a schedule don't wait for this. So your agent can look for routines often enough to start those on time, and still do fewer from the queue.</p>
-      <label className="mt-4 flex items-center gap-1.5 text-[13px] text-fg-muted">
+      <label className="mt-5 flex items-center gap-1.5 text-[13px] text-fg-muted">
         At most
         <NumberField label="Open runs at most" value={settings.runLimit} min={1} max={100} step={1} onSave={(n) => void setRunLimit(n)} />
         open runs
