@@ -1,6 +1,6 @@
 //! Workspaces: boards that have nothing to do with each other. Each has its own problem spaces, tasks,
 //! runs, action items, revisions, limits and agent, so each is a database file of its own. Which there
-//! are is in a small database next to them. Only the Linear login is the same in all of them.
+//! are is in a small database next to them. Each one's Linear login is in the keychain.
 //!
 //! The first workspace is the board from before there were any: it keeps its file, and commands that
 //! name no workspace mean it, so that agents scheduled back then go on as they did.
@@ -39,6 +39,15 @@ pub fn parse_run(name: &str) -> Option<(i64, i64)> {
     }
 }
 
+/// What a workspace's file is called.
+pub fn file_name(id: i64) -> String {
+    if id == FIRST {
+        "roshi.db".into()
+    } else {
+        format!("workspace-{id}.db")
+    }
+}
+
 pub struct Workspaces {
     conn: Connection,
     dir: PathBuf,
@@ -69,7 +78,7 @@ impl Workspaces {
     }
 
     fn file(&self, id: i64) -> PathBuf {
-        self.dir.join(if id == FIRST { "roshi.db".into() } else { format!("workspace-{id}.db") })
+        self.dir.join(file_name(id))
     }
 
     /// Their numbers, in the order they were created.
@@ -159,7 +168,12 @@ pub async fn save_workspace(id: Option<i64>, name: String) -> Result<Workspace> 
 
 #[tauri::command]
 pub async fn delete_workspace(id: i64) -> Result<()> {
-    with_workspaces(move |w| w.delete(id)).await
+    with_workspaces(move |w| {
+        w.delete(id)?;
+        crate::linear::forget(id);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]

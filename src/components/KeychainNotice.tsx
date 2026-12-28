@@ -3,7 +3,7 @@ import { useStore } from "../store";
 import { Button } from "./ui";
 
 /** Says that macOS will ask for a password, and why, before it does. */
-export function KeychainNotice({ disconnect }: { disconnect?: boolean }) {
+export function KeychainNotice({ of, disconnect }: { /** The workspace. */ of: string; disconnect?: boolean }) {
   const load = useStore((s) => s.loadLinear);
   const remove = useStore((s) => s.disconnectLinear);
   const [busy, setBusy] = useState(false);
@@ -27,11 +27,11 @@ export function KeychainNotice({ disconnect }: { disconnect?: boolean }) {
       </p>
       <p className="mt-1">Choose “Always Allow”, so that it doesn't ask again until the next update.</p>
       <div className="mt-2 flex gap-2">
-        <Button variant="outline" disabled={busy} onClick={() => void attempt(() => load(true))}>
+        <Button variant="outline" disabled={busy} onClick={() => void attempt(() => load(of, true))}>
           {busy ? "Waiting for macOS…" : "Continue"}
         </Button>
         {disconnect && (
-          <Button disabled={busy} onClick={() => void attempt(() => remove(true))}>
+          <Button disabled={busy} onClick={() => void attempt(() => remove(of, true))}>
             Disconnect
           </Button>
         )}

@@ -2,7 +2,7 @@ import { Circle, CircleCheck, ExternalLink, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { cn, runState, timeAgo } from "../lib/utils";
-import { focusedSpace, sourceOf, useStore } from "../store";
+import { linearIn, focusedSpace, sourceOf, useStore } from "../store";
 import type { ActionItem, Run, Suggestion, Task } from "../types";
 import { SaveError } from "./Dialogs";
 import { Editable } from "./Editable";
@@ -18,8 +18,8 @@ import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
 /** What there is to do: what agents suggest in runs you haven't reviewed, then what isn't done, the most urgent first. */
 export function ActionItems() {
   const s = useStore();
-  const { freshenLinear, handWritten, actionAt } = s;
-  useEffect(() => void freshenLinear(), [freshenLinear]);
+  const { freshenLinear, handWritten, actionAt, workspace } = s;
+  useEffect(() => void freshenLinear(workspace), [freshenLinear, workspace]);
   const inFocus = focusedSpace(s);
   const items = s.actionItems
     .map((item) => ({ item, source: sourceOf(s, item) }))
@@ -214,7 +214,8 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
 
 /** An action item's ticket in Linear, or what it takes to create it. */
 function Linear({ item }: { item: ActionItem }) {
-  const linear = useStore((s) => s.linear);
+  const workspace = useStore((s) => s.workspace);
+  const linear = useStore((s) => linearIn(s, s.workspace));
   const set = useStore((s) => s.set);
   const createTicket = useStore((s) => s.createTicket);
   const loadLinear = useStore((s) => s.loadLinear);
@@ -244,7 +245,7 @@ function Linear({ item }: { item: ActionItem }) {
     );
   }
   if (!linear) return <p className="text-[12px] leading-7 text-fg-subtle">Asking Linear…</p>;
-  if ("locked" in linear) return <KeychainNotice />;
+  if ("locked" in linear) return <KeychainNotice of={workspace} />;
   const connected = "labels" in linear;
   const team = connected ? linear.teams.find((t) => t.id === linear.team) : undefined;
   if (!team) {
@@ -272,7 +273,7 @@ function Linear({ item }: { item: ActionItem }) {
                 await createTicket(item.id, team.id);
               } catch (e) {
                 // If macOS has to ask again or a label is gone, this shows it.
-                void loadLinear();
+                void loadLinear(workspace);
                 throw e;
               }
             })

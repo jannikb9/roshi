@@ -1,18 +1,20 @@
 //! Turns action items into tickets in Linear. Roshi gets in with a login in the browser, or with a
-//! personal API key, and keeps either in the system's keychain, for all workspaces. Each of those
-//! has its own team that tickets go to.
+//! personal API key, and keeps either in the system's keychain. Each workspace has its own, or none, and
+//! its own team that tickets go to.
 
 use crate::board::{data_dir, now_ms, with_store, ActionItem, Label, Result, Store, Ticket};
+use crate::workspace::file_name;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
@@ -78,9 +80,9 @@ fn oauth(path: &str) -> String {
 }
 
 /// The data the key goes with is part of its name, so that trying the app elsewhere doesn't touch the real one.
-/// All workspaces use the same one, under the name it had before there were any.
-fn key_entry() -> Result<keyring::Entry> {
-    keyring::Entry::new("Roshi: Linear API key", &data_dir().join("roshi.db").to_string_lossy()).map_err(keychain)
+/// So is the workspace, by its file: the first one's has the name from when all of them shared it.
+fn key_entry(workspace: i64) -> Result<keyring::Entry> {
+    keyring::Entry::new("Roshi: Linear API key", &data_dir().join(file_name(workspace)).to_string_lossy()).map_err(keychain)
 }
 
 fn keychain(e: keyring::Error) -> String {
@@ -117,7 +119,7 @@ struct Login {
     expires: i64,
 }
 
-/// What Roshi gets into Linear with: one or the other, never both, in one keychain entry.
+/// What a workspace gets into Linear with: one or the other, never both, in one keychain entry.
 /// An API key is kept as it is, a login as JSON.
 #[derive(Debug, Clone, PartialEq)]
 enum Credential {
@@ -132,9 +134,9 @@ impl Credential {
     }
 }
 
-/// The credential once it's known, so that the keychain isn't read each time. Whoever uses the
+/// Each workspace's credential once it's known, so that the keychain isn't read each time. Whoever uses the
 /// keychain holds on to this, as whether macOS may ask goes for the whole app.
-static KEPT: Mutex<Option<Credential>> = Mutex::new(None);
+static KEPT: LazyLock<Mutex<HashMap<i64, Credential>>> = LazyLock::new(Mutex::default);
 
 /// Until the result is dropped, the keychain fails where macOS would otherwise ask for a password.
 #[cfg(target_os = "macos")]
@@ -165,10 +167,10 @@ fn needs_asking(_: &keyring::Error) -> bool {
 
 /// Reads the keychain. macOS may only ask for a password with `ask`, which is for when Roshi has
 /// said that this will come. Without it, or when the answer is no, this fails with `LOCKED`.
-fn read(ask: bool) -> Result<Option<Credential>> {
+fn read(workspace: i64, ask: bool) -> Result<Option<Credential>> {
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let _quiet = if ask { None } else { Some(without_asking()?) };
-    let credential = match key_entry()?.get_password() {
+    let credential = match key_entry(workspace)?.get_password() {
         Ok(text) => Some(match serde_json::from_str(&text) {
             Ok(login) => Credential::Login(login),
             Err(_) => Credential::Key(text),
@@ -177,27 +179,30 @@ fn read(ask: bool) -> Result<Option<Credential>> {
         Err(e) if needs_asking(&e) => return Err(LOCKED.into()),
         Err(e) => return Err(keychain(e)),
     };
-    *kept = credential.clone();
+    match &credential {
+        Some(credential) => kept.insert(workspace, credential.clone()),
+        None => kept.remove(&workspace),
+    };
     Ok(credential)
 }
 
 /// One that's about to run out is read again, as the keychain has to be open to keep the next one.
-fn saved(ask: bool) -> Result<Option<Credential>> {
-    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+fn saved(workspace: i64, ask: bool) -> Result<Option<Credential>> {
+    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).get(&workspace).cloned();
     match kept {
         Some(credential) if !credential.expiring() => Ok(Some(credential)),
-        _ => read(ask),
+        _ => read(workspace, ask),
     }
 }
 
-fn keep(credential: Credential) -> Result<()> {
+fn keep(workspace: i64, credential: Credential) -> Result<()> {
     let text = match &credential {
         Credential::Key(key) => key.clone(),
         Credential::Login(login) => serde_json::to_string(login).map_err(|e| e.to_string())?,
     };
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    key_entry()?.set_password(&text).map_err(keychain)?;
-    *kept = Some(credential);
+    key_entry(workspace)?.set_password(&text).map_err(keychain)?;
+    kept.insert(workspace, credential);
     Ok(())
 }
 
@@ -206,16 +211,16 @@ static REFRESHING: Mutex<()> = Mutex::new(());
 
 /// What goes in the Authorization header, and whether it's a login, with a login's access renewed
 /// when it's about to run out.
-fn authorization(ask: bool) -> Result<Option<(String, &'static str)>> {
+fn authorization(workspace: i64, ask: bool) -> Result<Option<(String, &'static str)>> {
     let _one_at_a_time = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(credential) = saved(ask)? else { return Ok(None) };
+    let Some(credential) = saved(workspace, ask)? else { return Ok(None) };
     let expiring = credential.expiring();
     match credential {
         Credential::Key(key) => Ok(Some((key, "key"))),
         Credential::Login(mut login) => {
             if expiring {
                 login = refresh(&oauth("token"), &login)?;
-                keep(Credential::Login(login.clone()))?;
+                keep(workspace, Credential::Login(login.clone()))?;
             }
             Ok(Some((format!("Bearer {}", login.access), "login")))
         }
@@ -223,8 +228,8 @@ fn authorization(ask: bool) -> Result<Option<(String, &'static str)>> {
 }
 
 /// Ends a kept login in Linear too, as far as Linear can be reached, before something else takes its place.
-fn end_login() {
-    if let Ok(Some(Credential::Login(login))) = saved(false) {
+fn end_login(workspace: i64) {
+    if let Ok(Some(Credential::Login(login))) = saved(workspace, false) {
         for (token, hint) in [(&login.refresh, "refresh_token"), (&login.access, "access_token")] {
             let _ = agent().post(oauth("revoke")).send_form([("token", token.as_str()), ("token_type_hint", hint)]);
         }
@@ -545,6 +550,30 @@ fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> R
     store.set_ticket(id, &ticket).map_err(|e| format!("{} was created in Linear, but Roshi couldn't keep that: {e}", ticket.name))
 }
 
+/// Ends a workspace's login and forgets what it got into Linear with, or gives back `false` if macOS
+/// has to ask first or got a no.
+fn disconnect(workspace: i64, ask: bool) -> Result<bool> {
+    match read(workspace, ask) {
+        Err(e) if e == LOCKED => return Ok(false),
+        read => read?,
+    };
+    end_login(workspace);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let _quiet = if ask { None } else { Some(without_asking()?) };
+    match key_entry(workspace)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        Err(e) if needs_asking(&e) => return Ok(false),
+        Err(e) => return Err(keychain(e)),
+    }
+    kept.remove(&workspace);
+    Ok(true)
+}
+
+/// As far as that goes without macOS asking, for a workspace that's deleted.
+pub fn forget(workspace: i64) {
+    let _ = disconnect(workspace, false);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Tauri commands
 
@@ -552,7 +581,7 @@ fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> R
 /// keychain's password with `ask`.
 #[tauri::command]
 pub async fn linear_teams(workspace: i64, ask: bool) -> Result<Option<Access>> {
-    with_store(workspace, move |s| match authorization(ask) {
+    with_store(workspace, move |s| match authorization(workspace, ask) {
         Err(e) if e == LOCKED => Ok(Some(Access::Locked { locked: true })),
         Err(e) => Err(e),
         Ok(None) => Ok(None),
@@ -565,7 +594,7 @@ pub async fn linear_teams(workspace: i64, ask: bool) -> Result<Option<Access>> {
 #[tauri::command]
 pub async fn set_linear_team(workspace: i64, id: String) -> Result<Connection> {
     with_store(workspace, move |s| {
-        let (key, via) = authorization(false)?.ok_or("Linear isn't connected")?;
+        let (key, via) = authorization(workspace, false)?.ok_or("Linear isn't connected")?;
         s.set_setting(TEAM, &id)?;
         look(&s, &endpoint(), &key, via)
     })
@@ -578,8 +607,8 @@ pub async fn linear_login(workspace: i64, app: AppHandle) -> Result<Connection> 
     tauri::async_runtime::spawn_blocking(move || {
         let login = login(&oauth("authorize"), &oauth("token"), open_browser)?;
         let connection = look(&Store::open(workspace)?, &endpoint(), &format!("Bearer {}", login.access), "login")?;
-        end_login();
-        keep(Credential::Login(login))?;
+        end_login(workspace);
+        keep(workspace, Credential::Login(login))?;
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.set_focus();
         }
@@ -601,8 +630,8 @@ pub async fn linear_connect(workspace: i64, key: String) -> Result<Connection> {
     with_store(workspace, move |s| {
         let key = key.trim();
         let connection = look(&s, &endpoint(), key, "key")?;
-        end_login();
-        keep(Credential::Key(key.into()))?;
+        end_login(workspace);
+        keep(workspace, Credential::Key(key.into()))?;
         Ok(connection)
     })
     .await
@@ -612,27 +641,12 @@ pub async fn linear_connect(workspace: i64, key: String) -> Result<Connection> {
 /// Gives back `false`, and leaves it connected, if macOS has to ask first or got a no.
 #[tauri::command]
 pub async fn linear_disconnect(workspace: i64, ask: bool) -> Result<bool> {
-    with_store(workspace, move |_| {
-        match read(ask) {
-            Err(e) if e == LOCKED => return Ok(false),
-            read => read?,
-        };
-        end_login();
-        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        match key_entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) if needs_asking(&e) => return Ok(false),
-            Err(e) => return Err(keychain(e)),
-        }
-        *kept = None;
-        Ok(true)
-    })
-    .await
+    with_store(workspace, move |_| disconnect(workspace, ask)).await
 }
 
 #[tauri::command]
 pub async fn create_ticket(workspace: i64, id: i64, team_id: String) -> Result<ActionItem> {
-    with_store(workspace, move |s| create(&s, &endpoint(), &authorization(false)?.ok_or("Linear isn't connected")?.0, id, &team_id)).await
+    with_store(workspace, move |s| create(&s, &endpoint(), &authorization(workspace, false)?.ok_or("Linear isn't connected")?.0, id, &team_id)).await
 }
 
 /// Opens an action item's ticket in the browser, or in Linear's app if that takes its links.
@@ -878,6 +892,21 @@ mod tests {
         });
         assert_eq!(error.unwrap_err(), CANCELLED);
         drop(listen().unwrap());
+    }
+
+    #[test]
+    fn each_workspace_gets_in_with_its_own_or_not_at_all() {
+        // It keeps nothing beyond an entry, so what's found is what Roshi remembers of each workspace.
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let key = |workspace| authorization(workspace, false).unwrap().map(|(key, _)| key);
+        keep(1, Credential::Key("work".into())).unwrap();
+        assert_eq!((key(1).as_deref(), key(2)), (Some("work"), None));
+        keep(2, Credential::Key("home".into())).unwrap();
+        assert_eq!((key(1).as_deref(), key(2).as_deref()), (Some("work"), Some("home")));
+        assert!(disconnect(1, false).unwrap());
+        assert_eq!((key(1), key(2).as_deref()), (None, Some("home")));
+        // The first one's stays where it was when all workspaces shared it.
+        assert_eq!((file_name(1), file_name(2)), ("roshi.db".into(), "workspace-2.db".into()));
     }
 
     #[test]

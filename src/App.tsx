@@ -102,7 +102,9 @@ function useAgentChanges() {
     if (!isTauri) return;
     const stops = [listen<number>("board-changed", ({ payload }) => {
         const s = useStore.getState();
-        if (String(payload) === s.workspace) void s.refreshRuns();
+        const of = String(payload);
+        if (of === s.workspace) void s.refreshRuns();
+        else if (s.otherSettings[of]) void s.loadSettings(of);
         void s.loadWorkspaces();
       }), listen("open-settings", openSettings), listen("open-save", () => openRevisions("save")), listen("open-revisions", () => openRevisions("list"))];
     return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
@@ -113,14 +115,14 @@ function useAgentChanges() {
 function openSettings() {
   const s = useStore.getState();
   if (s.promptOf || s.scheduleOf || s.revisions || s.switching) return;
-  s.set({ workspacesOpen: false, settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: false, history: null });
+  s.set({ workspacesOpen: false, settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: null, history: null });
 }
 
 /** As `openSettings`. One that's open already stays: it may be asking or at work. */
 function openRevisions(which: "save" | "list") {
   const s = useStore.getState();
   if (s.promptOf || s.scheduleOf || s.revisions || s.switching) return;
-  s.set({ workspacesOpen: false, revisions: which, settingsOf: null, shortcutsOpen: false, connectOpen: false, history: null });
+  s.set({ workspacesOpen: false, revisions: which, settingsOf: null, shortcutsOpen: false, connectOpen: null, history: null });
 }
 
 /** Single keys, as in Piccolo: none while typing or with a dialog open, and none that something open has taken. */

@@ -2,7 +2,7 @@ import { Bot, X } from "lucide-react";
 import { useRef, useState, type ComponentProps } from "react";
 import { schedulePrompt } from "../lib/agent";
 import { cn } from "../lib/utils";
-import { useStore } from "../store";
+import { settingsIn, useStore } from "../store";
 import { Sheet } from "./Dialogs";
 import { Button, IconButton } from "./ui";
 
@@ -39,12 +39,13 @@ const HOURLY = 4;
 const LAST = paces.length - 1;
 
 /** Opens the dialog, until an agent is connected: from then on that's in Settings. It's in the same corner of the board and of the due tasks. */
-export function ConnectAgentButton(props: ComponentProps<"button">) {
+export function ConnectAgentButton({ of, ...props }: ComponentProps<"button"> & { /** The workspace, if it isn't the one that's open. */ of?: string }) {
   const set = useStore((s) => s.set);
-  const none = useStore((s) => s.settings.agent === null);
+  const workspace = useStore((s) => of ?? s.workspace);
+  const none = useStore((s) => settingsIn(s, workspace)?.agent === null);
   if (!none) return null;
   return (
-    <Button variant="outline" onClick={() => set({ connectOpen: true })} {...props}>
+    <Button variant="outline" onClick={() => set({ connectOpen: workspace })} {...props}>
       <Bot className="size-3.5" /> Connect agent
     </Button>
   );
@@ -53,14 +54,14 @@ export function ConnectAgentButton(props: ComponentProps<"button">) {
 /** How an agent gets to work on the due tasks by itself: a prompt that schedules it, at the pace you pick. */
 export function ConnectAgentDialog() {
   const open = useStore((s) => s.connectOpen);
-  return open ? <ConnectAgent /> : null;
+  return open ? <ConnectAgent of={open} /> : null;
 }
 
-function ConnectAgent() {
+function ConnectAgent({ of }: { of: string }) {
   const set = useStore((s) => s.set);
-  const runLimit = useStore((s) => s.settings.runLimit);
-  const agent = useStore((s) => s.settings.agent);
-  const workspace = useStore((s) => s.workspaces.find((w) => w.id === s.workspace)!);
+  const runLimit = useStore((s) => settingsIn(s, of)!.runLimit);
+  const agent = useStore((s) => settingsIn(s, of)!.agent);
+  const workspace = useStore((s) => s.workspaces.find((w) => w.id === of)!);
   // As it was when the dialog opened: what the agent says since then is that it's done.
   const [known] = useState(agent);
   const done = agent && agent.connectedAt !== known?.connectedAt ? agent : null;
@@ -72,7 +73,7 @@ function ConnectAgent() {
   const prompt = useRef<HTMLPreElement>(null);
   const pace = paces[at];
   const [before, schedule, after] = schedulePrompt(workspace, pace.name, pace.cron);
-  const close = () => set({ connectOpen: false });
+  const close = () => set({ connectOpen: null });
   const pick = (next: number) => {
     setAt(next);
     setCopied(null);

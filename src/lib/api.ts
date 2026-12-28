@@ -56,7 +56,8 @@ const toDue = (row: Omit<Due, "tasks" | "scheduled"> & { tasks: Numbered<DueTask
 
 const num = (id: string | null) => (id === null ? null : Number(id));
 let created = 0;
-let mockLinear: LinearConnection | null = null;
+/** Of each workspace that's connected. */
+const mockLinear: Record<string, LinearConnection | undefined> = {};
 const mockConnection = (via: LinearConnection["via"], team: string | null = null): LinearConnection => ({
   workspace: "Sample shop",
   teams: mock.teams,
@@ -66,6 +67,7 @@ const mockConnection = (via: LinearConnection["via"], team: string | null = null
 });
 /** Counts logins in the sample, which take a moment as if someone were letting Roshi in. */
 let mockLogins = 0;
+const mockSettings = (of: string): Settings => (of === workspace ? mock.settings : mock.closedBoard(of).settings);
 const mockId = (id: string | null) => id ?? `new${++created}`;
 
 export interface Board {
@@ -189,21 +191,21 @@ export const api = {
   deleteActionItem: async (id: string): Promise<void> => (isTauri ? invoke("delete_action_item", { id: num(id) }) : undefined),
 
   /** The teams in Linear and the labels of the one that's picked, or `null` while it isn't connected. macOS only asks for the keychain's password with `ask`. */
-  linearTeams: async (ask: boolean): Promise<LinearConnection | LinearLocked | null> => (isTauri ? invoke("linear_teams", { ask }) : mockLinear),
+  linearTeams: async (of: string, ask: boolean): Promise<LinearConnection | LinearLocked | null> => (isTauri ? invoke("linear_teams", { workspace: Number(of), ask }) : (mockLinear[of] ?? null)),
 
   /** Where tickets go from now on. */
-  setLinearTeam: async (id: string): Promise<LinearConnection> => (isTauri ? invoke("set_linear_team", { id }) : (mockLinear = mockConnection(mockLinear!.via, id))),
+  setLinearTeam: async (of: string, id: string): Promise<LinearConnection> => (isTauri ? invoke("set_linear_team", { workspace: Number(of), id }) : (mockLinear[of] = mockConnection(mockLinear[of]!.via, id))),
 
   /** With an API key, in place of a login. */
-  linearConnect: async (key: string): Promise<LinearConnection> => (isTauri ? invoke("linear_connect", { key }) : (mockLinear = mockConnection("key"))),
+  linearConnect: async (of: string, key: string): Promise<LinearConnection> => (isTauri ? invoke("linear_connect", { workspace: Number(of), key }) : (mockLinear[of] = mockConnection("key"))),
 
   /** Through the browser, in place of an API key. It waits until Linear sends the browser back. */
-  linearLogin: async (): Promise<LinearConnection> => {
-    if (isTauri) return invoke("linear_login");
+  linearLogin: async (of: string): Promise<LinearConnection> => {
+    if (isTauri) return invoke("linear_login", { workspace: Number(of) });
     const login = ++mockLogins;
     await new Promise((done) => setTimeout(done, 2500));
     if (login !== mockLogins) throw "Connecting Linear was cancelled";
-    return (mockLinear = mockConnection("login"));
+    return (mockLinear[of] = mockConnection("login"));
   },
 
   linearLoginCancel: async (): Promise<void> => {
@@ -212,9 +214,9 @@ export const api = {
   },
 
   /** `false` if macOS has to ask first, which it only does with `ask`. */
-  linearDisconnect: async (ask: boolean): Promise<boolean> => {
-    if (isTauri) return invoke("linear_disconnect", { ask });
-    mockLinear = null;
+  linearDisconnect: async (of: string, ask: boolean): Promise<boolean> => {
+    if (isTauri) return invoke("linear_disconnect", { workspace: Number(of), ask });
+    delete mockLinear[of];
     return true;
   },
 
@@ -237,20 +239,27 @@ export const api = {
   /** Marks what came out of a run as useful, or not. */
   setRunUseful: async (id: string, useful: boolean): Promise<void> => (isTauri ? invoke("set_run_useful", { id: num(id), useful }) : undefined),
 
-  setRunLimit: async (limit: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
-    if (isTauri) return toDue(await invoke("set_run_limit", { limit }));
-    mock.settings.runLimit = limit;
+  /** A workspace's settings, whether it's the one that's open or not. */
+  settings: async (of: string): Promise<Settings> => (isTauri ? (await api.loadBoard(of)).settings : { ...mockSettings(of) }),
+
+  /** Gives back what's due in that workspace, as the one below does. */
+  setRunLimit: async (of: string, limit: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
+    if (isTauri) return toDue(await invoke("set_run_limit", { workspace: Number(of), limit }));
+    mockSettings(of).runLimit = limit;
     return mock.due(sample);
   },
 
-  setRunExpiry: async (minutes: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
-    if (isTauri) return toDue(await invoke("set_run_expiry", { minutes }));
-    mock.settings.runExpiryMinutes = minutes;
+  setRunExpiry: async (of: string, minutes: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
+    if (isTauri) return toDue(await invoke("set_run_expiry", { workspace: Number(of), minutes }));
+    mockSettings(of).runExpiryMinutes = minutes;
     return mock.due(sample);
   },
 
   /** Only here: its schedule goes on in Claude. */
-  forgetAgent: async (): Promise<void> => (isTauri ? invoke("forget_agent") : undefined),
+  forgetAgent: async (of: string): Promise<void> => {
+    if (isTauri) await invoke("forget_agent", { workspace: Number(of) });
+    else mockSettings(of).agent = null;
+  },
 
   /** The sample's order needs what's on the board, which the app reads itself. */
   dueTasks: async (sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => (isTauri ? toDue(await invoke("due_tasks")) : mock.due(sample)),

@@ -54,12 +54,10 @@ interface State {
   runs: Run[];
   actionItems: ActionItem[];
   notes: Note[];
-  /** Linear's teams, or with `null` that it isn't connected. Nothing while that isn't known. */
-  linear: LinearConnection | LinearLocked | { teams: null } | { error: string } | null;
-  /** When Linear last said what's in it. */
-  linearAt: number;
-  /** While a login waits for the browser to come back from Linear. */
-  linearWaiting: boolean;
+  /** What's known of Linear in each workspace, and when Linear last said so. See `linearIn`. */
+  linears: Record<string, { is: LinearState; at: number }>;
+  /** The workspace whose login waits for the browser to come back from Linear. */
+  linearWaiting: string | null;
   log: LogEntry[];
   /** Agents take a new task only while fewer items than this are unresolved. */
   limit: number;
@@ -80,7 +78,8 @@ interface State {
   logOpen: boolean;
   shortcutsOpen: boolean;
   /** Whether the dialog with the prompt that schedules an agent is open. */
-  connectOpen: boolean;
+  /** The workspace that an agent is being connected to. */
+  connectOpen: string | null;
   editing: Editing | null;
   /** The task whose agent prompt is open in its dialog. */
   promptOf: string | null;
@@ -89,6 +88,8 @@ interface State {
   /** Set while the run history is open: of one task, or with `null` of all. It opens at a run, or at the latest. */
   history: { taskId: string | null; runId?: string } | null;
   settings: Settings;
+  /** Those of the other workspaces, once Settings has shown them. See `settingsIn`. */
+  otherSettings: Record<string, Settings>;
   /** What's due: the next first. Nothing until it's read. */
   due: Due | { error: string } | null;
   /** The run or the task that's open among the due tasks, or with `null` the first. */
@@ -172,10 +173,12 @@ interface State {
   setTaskSchedule: (id: string, schedule: Schedule | null) => Promise<void>;
   /** Keeps a task from agents, or gives it back to them. */
   setTaskDisabled: (id: string, disabled: boolean) => Promise<void>;
-  setRunLimit: (limit: number) => Promise<void>;
-  setRunExpiry: (minutes: number) => Promise<void>;
+  /** Reads the settings of a workspace that isn't open. */
+  loadSettings: (of: string) => Promise<void>;
+  setRunLimit: (of: string, limit: number) => Promise<void>;
+  setRunExpiry: (of: string, minutes: number) => Promise<void>;
   /** Forgets the scheduled agent, which goes on until its schedule is deleted in Claude. */
-  forgetAgent: () => Promise<void>;
+  forgetAgent: (of: string) => Promise<void>;
   /** Marks what came out of a run as looked at, which closes it, or not. */
   setRunReviewed: (id: string, reviewed: boolean) => Promise<void>;
   /** Marks what came out of a run as useful, or not. */
@@ -200,15 +203,15 @@ interface State {
   setActionItemLabels: (id: string, labels: Label[]) => Promise<void>;
   deleteActionItem: (id: string) => Promise<void>;
   /** Only with `ask` may macOS ask for the keychain's password: Roshi says first that it will. */
-  loadLinear: (ask?: boolean) => Promise<void>;
+  loadLinear: (of: string, ask?: boolean) => Promise<void>;
   /** As `loadLinear`, but what's known of Linear is good for a day, and stays if Linear can't be reached. */
-  freshenLinear: () => Promise<void>;
+  freshenLinear: (of: string) => Promise<void>;
   /** These fail with what to say about it. */
-  setLinearTeam: (id: string) => Promise<void>;
-  connectLinear: (key: string) => Promise<void>;
-  loginLinear: () => Promise<void>;
+  setLinearTeam: (of: string, id: string) => Promise<void>;
+  connectLinear: (of: string, key: string) => Promise<void>;
+  loginLinear: (of: string) => Promise<void>;
   cancelLinearLogin: () => void;
-  disconnectLinear: (ask?: boolean) => Promise<void>;
+  disconnectLinear: (of: string, ask?: boolean) => Promise<void>;
   createTicket: (id: string, teamId: string) => Promise<void>;
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
@@ -314,8 +317,17 @@ const SPACE_GAP = 96;
 /** Which reading of the due tasks is the latest: one that comes back after a later one is dropped. */
 let dueAsked = 0;
 
-/** Which reading of Linear is the latest, as with the due tasks. */
-let linearAsked = 0;
+/** Which reading of Linear is the latest in each workspace, as with the due tasks. */
+const linearAsked: Record<string, number> = {};
+
+/** Linear's teams, or with `null` that it isn't connected. */
+export type LinearState = LinearConnection | LinearLocked | { teams: null } | { error: string };
+
+/** What Linear is in a workspace, or nothing while that isn't known. */
+export const linearIn = (s: Pick<State, "linears">, of: string): LinearState | null => s.linears[of]?.is ?? null;
+
+/** A workspace's settings, or nothing until they're read. */
+export const settingsIn = (s: Pick<State, "workspace" | "settings" | "otherSettings">, of: string): Settings | null => (of === s.workspace ? s.settings : (s.otherSettings[of] ?? null));
 
 /** Counts logins to Linear, so that only the last one says how it went. */
 let linearLogins = 0;
@@ -342,24 +354,39 @@ export const useStore = create<State>((set, get) => {
     }
   };
   /** What Linear is from now on, whatever was still being read. */
-  const linearIs = (linear: State["linear"]) => {
-    linearAsked++;
-    set({ linear, linearAt: Date.now() });
+  const linearIs = (of: string, is: LinearState) => {
+    linearAsked[of] = (linearAsked[of] ?? 0) + 1;
+    set((s) => ({ linears: { ...s.linears, [of]: { is, at: Date.now() } } }));
   };
-  /** As `linearIs`, for what may take a while: Linear is asked again if another workspace was opened meanwhile, which has a team of its own. */
-  const linearFrom = async (work: Promise<LinearConnection>) => {
-    const { workspace } = get();
-    const linear = await work;
-    if (get().workspace === workspace) linearIs(linear);
-    else await readLinear(false, false);
-  };
-  const readLinear = async (ask: boolean, keep: boolean) => {
-    const asked = ++linearAsked;
+  const readLinear = async (of: string, ask: boolean, keep: boolean) => {
+    const asked = (linearAsked[of] = (linearAsked[of] ?? 0) + 1);
     try {
-      const linear = (await api.linearTeams(ask)) ?? { teams: null };
-      if (asked === linearAsked) linearIs(linear);
+      const linear = (await api.linearTeams(of, ask)) ?? { teams: null };
+      if (asked === linearAsked[of]) linearIs(of, linear);
     } catch (e) {
-      if (asked === linearAsked && !keep) linearIs({ error: String(e) });
+      if (asked === linearAsked[of] && !keep) linearIs(of, { error: String(e) });
+    }
+  };
+  const putSettings = (of: string, change: Partial<Settings>) =>
+    set((s) => {
+      const settings = settingsIn(s, of);
+      if (!settings) return s;
+      const next = { ...settings, ...change };
+      return of === s.workspace ? { settings: next } : { otherSettings: { ...s.otherSettings, [of]: next } };
+    });
+  /** Changes a workspace's settings, and what's due if it's the one that's open. */
+  const changeSettings = async (of: string, change: Partial<Settings>, save: () => Promise<Due | void>, failed: string) => {
+    const before = settingsIn(get(), of);
+    if (!before) return;
+    const back = Object.fromEntries(Object.keys(change).map((k) => [k, before[k as keyof Settings]])) as Partial<Settings>;
+    putSettings(of, change);
+    set({ saveError: null });
+    try {
+      const due = await inTurn(save);
+      if (due && of === get().workspace) set({ due });
+    } catch (e) {
+      putSettings(of, back);
+      set({ saveError: `${failed}: ${e}` });
     }
   };
   const update = async <K extends "spaces" | "areas" | "tasks" | "actionItems" | "notes", Row extends State[K][number]>(key: K, id: string, change: Partial<Row>, save: (row: Row) => Promise<unknown>) => {
@@ -400,14 +427,13 @@ export const useStore = create<State>((set, get) => {
       // In turn, so that the changes under way are still saved where they were made.
       await inTurn(async () => {
         const board = await api.openWorkspace(id, get());
-        linearAsked++;
         set((s) => ({
           ...board,
           workspace: id,
           loadError: null,
           due: null,
-          linear: null,
-          linearAt: 0,
+          // They may be changed here from now on.
+          otherSettings: {},
           focus: { type: "board" },
           handWritten: false,
           flight: s.flight + 1,
@@ -445,9 +471,8 @@ export const useStore = create<State>((set, get) => {
   runs: [],
   actionItems: [],
   notes: [],
-  linear: null,
-  linearAt: 0,
-  linearWaiting: false,
+  linears: {},
+  linearWaiting: null,
   log: [
     { ...entry("claude", "roshi routine next", "Watch sessions that leave at the delivery step", "session 7f3a2"), at: Date.now() - 0.6 * HOUR },
     { ...entry("claude", "roshi routine next", "Place 12 orders with different carts", "session 7f3a5"), at: Date.now() - 0.9 * HOUR },
@@ -467,7 +492,7 @@ export const useStore = create<State>((set, get) => {
   showResolved: false,
   logOpen: false,
   shortcutsOpen: false,
-  connectOpen: false,
+  connectOpen: null,
   editing: null,
   promptOf: null,
   scheduleOf: null,
@@ -476,6 +501,7 @@ export const useStore = create<State>((set, get) => {
   reading: false,
   actionAt: null,
   settings: { runLimit: 5, runExpiryMinutes: 240 },
+  otherSettings: {},
   due: null,
   settingsOf: null,
   revisions: null,
@@ -854,35 +880,17 @@ export const useStore = create<State>((set, get) => {
       set({ saveError: `Couldn't change the order: ${e}` });
     }
   },
-  setRunLimit: async (runLimit) => {
-    const before = get().settings;
-    set({ settings: { ...before, runLimit } });
+  loadSettings: async (of) => {
     try {
-      const due = await inTurn(() => api.setRunLimit(runLimit, get()));
-      set({ due });
+      const settings = await inTurn(() => api.settings(of));
+      if (of !== get().workspace) set((s) => ({ otherSettings: { ...s.otherSettings, [of]: settings } }));
     } catch (e) {
-      set({ settings: before, saveError: `Couldn't change how many runs may be open: ${e}` });
+      set({ saveError: `Couldn't read that workspace's settings: ${e}` });
     }
   },
-  setRunExpiry: async (runExpiryMinutes) => {
-    const before = get().settings;
-    set({ settings: { ...before, runExpiryMinutes } });
-    try {
-      const due = await inTurn(() => api.setRunExpiry(runExpiryMinutes, get()));
-      set({ due });
-    } catch (e) {
-      set({ settings: before, saveError: `Couldn't change when runs expire: ${e}` });
-    }
-  },
-  forgetAgent: async () => {
-    const { agent } = get().settings;
-    set((s) => ({ settings: { ...s.settings, agent: null } }));
-    try {
-      await inTurn(api.forgetAgent);
-    } catch (e) {
-      set((s) => ({ settings: { ...s.settings, agent }, saveError: `Couldn't disconnect the agent: ${e}` }));
-    }
-  },
+  setRunLimit: (of, runLimit) => changeSettings(of, { runLimit }, () => api.setRunLimit(of, runLimit, get()), "Couldn't change how many runs may be open"),
+  setRunExpiry: (of, runExpiryMinutes) => changeSettings(of, { runExpiryMinutes }, () => api.setRunExpiry(of, runExpiryMinutes, get()), "Couldn't change when runs expire"),
+  forgetAgent: (of) => changeSettings(of, { agent: null }, () => api.forgetAgent(of), "Couldn't disconnect the agent"),
   setRunReviewed: async (id, reviewed) => {
     const change = (reviewedAt: number | null) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, reviewedAt } : r)) }));
     const before = get().runs.find((r) => r.id === id)?.reviewedAt ?? null;
@@ -957,33 +965,33 @@ export const useStore = create<State>((set, get) => {
   deleteActionItem: async (id) => {
     if (await deleted(() => api.deleteActionItem(id))) set((s) => ({ actionItems: s.actionItems.filter((item) => item.id !== id) }));
   },
-  loadLinear: (ask = false) => readLinear(ask, false),
-  freshenLinear: async () => {
-    const { linear, linearAt } = get();
-    const known = linear !== null && "labels" in linear;
-    if (!known || Date.now() - linearAt > 24 * HOUR) await readLinear(false, known);
+  loadLinear: (of, ask = false) => readLinear(of, ask, false),
+  freshenLinear: async (of) => {
+    const linear = get().linears[of];
+    const known = !!linear && "labels" in linear.is;
+    if (!known || Date.now() - linear.at > 24 * HOUR) await readLinear(of, false, known);
   },
-  setLinearTeam: async (id) => linearFrom(api.setLinearTeam(id)),
-  connectLinear: async (key) => linearFrom(api.linearConnect(key)),
-  loginLinear: async () => {
+  setLinearTeam: async (of, id) => linearIs(of, await api.setLinearTeam(of, id)),
+  connectLinear: async (of, key) => linearIs(of, await api.linearConnect(of, key)),
+  loginLinear: async (of) => {
     const login = ++linearLogins;
-    set({ linearWaiting: true });
+    set({ linearWaiting: of });
     try {
-      await linearFrom(api.linearLogin());
+      linearIs(of, await api.linearLogin(of));
     } catch (e) {
       // A cancelled one says nothing.
       if (login === linearLogins) throw e;
     } finally {
-      if (login === linearLogins) set({ linearWaiting: false });
+      if (login === linearLogins) set({ linearWaiting: null });
     }
   },
   cancelLinearLogin: () => {
     linearLogins++;
-    set({ linearWaiting: false });
+    set({ linearWaiting: null });
     void api.linearLoginCancel();
   },
-  disconnectLinear: async (ask = false) => {
-    linearIs((await api.linearDisconnect(ask)) ? { teams: null } : { locked: true });
+  disconnectLinear: async (of, ask = false) => {
+    linearIs(of, (await api.linearDisconnect(of, ask)) ? { teams: null } : { locked: true });
   },
   // In turn, so that the ticket says what was written last.
   createTicket: (id, teamId) =>

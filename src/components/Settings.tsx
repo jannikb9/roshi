@@ -2,8 +2,8 @@ import { Plug, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { scheduleId } from "../lib/agent";
 import { cn } from "../lib/utils";
-import { useStore } from "../store";
-import type { SettingsSection } from "../types";
+import { linearIn, settingsIn, useStore } from "../store";
+import type { Settings as WorkspaceSettings, SettingsSection } from "../types";
 import { ConnectAgentButton } from "./ConnectAgent";
 import { SaveError, Sheet } from "./Dialogs";
 import { KeychainNotice } from "./KeychainNotice";
@@ -15,18 +15,22 @@ const sections: [SettingsSection, string, typeof Plug][] = [
   ["integrations", "Integrations", Plug],
 ];
 
-/** How agents get tasks in the workspace that's open, and the services Roshi works with. */
+/** How agents get tasks in a workspace, and the services it works with. */
 export function Settings() {
   const section = useStore((s) => s.settingsOf);
-  const workspace = useStore((s) => s.workspace);
+  return section && <SettingsDialog section={section} />;
+}
+
+function SettingsDialog({ section }: { section: SettingsSection }) {
   const set = useStore((s) => s.set);
-  if (!section) return null;
+  // It opens with the workspace that's open. Picking another one leaves the board as it is.
+  const [of, setOf] = useState(useStore.getState().workspace);
   const close = () => set({ settingsOf: null });
   return (
     <Sheet open onClose={close} title="Settings" className="flex h-[min(560px,85vh)] w-[min(760px,calc(100vw-48px))] flex-col">
       <div className="mt-3 -mx-5 -mb-5 flex min-h-0 flex-1 border-t border-border-subtle">
         <nav aria-label="Settings" className="w-44 shrink-0 border-r border-border-subtle p-2">
-          <WorkspacePicker />
+          <WorkspacePicker of={of} onPick={setOf} />
           {sections.map(([value, label, Icon]) => (
             <button
               key={value}
@@ -39,9 +43,9 @@ export function Settings() {
             </button>
           ))}
         </nav>
-        {/* Another workspace's start afresh: what they show of Linear has to be read again. */}
-        <div key={workspace} className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-          {section === "general" ? <General /> : <Integrations />}
+        {/* Another workspace's start afresh: what was typed or went wrong was about the one before. */}
+        <div key={of} className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+          {section === "general" ? <General of={of} /> : <Integrations of={of} />}
         </div>
       </div>
       <SaveError />
@@ -53,22 +57,16 @@ export function Settings() {
   );
 }
 
-/** Whose settings these are. Picking another workspace opens it, behind the dialog too. */
-function WorkspacePicker() {
-  const workspace = useStore((s) => s.workspace);
+/** Whose settings these are. */
+function WorkspacePicker({ of, onPick }: { of: string; onPick: (workspace: string) => void }) {
   const workspaces = useStore((s) => s.workspaces);
-  const open = useStore((s) => s.openWorkspace);
   if (workspaces.length < 2) return null;
   return (
     <label className="mb-2 block border-b border-border-subtle px-2 pt-1 pb-3">
       <span className={cn(heading, "mb-1.5 block")}>Workspace</span>
       <select
-        value={workspace}
-        onChange={(e) => {
-          const el = e.currentTarget;
-          // Opening one takes the focus from whatever has it.
-          void open(e.target.value).then(() => el.focus());
-        }}
+        value={of}
+        onChange={(e) => onPick(e.target.value)}
         className="h-7 w-full min-w-0 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg"
       >
         {workspaces.map((w) => (
@@ -84,23 +82,29 @@ function WorkspacePicker() {
 const heading = "text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none";
 const note = "mt-1.5 max-w-[60ch] text-[12px] leading-[18px] text-fg-subtle";
 
-function General() {
-  const settings = useStore((s) => s.settings);
+function General({ of }: { of: string }) {
+  const settings = useStore((s) => settingsIn(s, of));
+  const load = useStore((s) => s.loadSettings);
+  useEffect(() => void (of !== useStore.getState().workspace && load(of)), [load, of]);
+  return settings && <AgentSettings of={of} settings={settings} />;
+}
+
+function AgentSettings({ of, settings }: { of: string; settings: WorkspaceSettings }) {
   const setRunLimit = useStore((s) => s.setRunLimit);
   const setRunExpiry = useStore((s) => s.setRunExpiry);
   return (
     <section>
       <h3 className={heading}>Agents</h3>
-      <ScheduledAgent />
+      <ScheduledAgent of={of} agent={settings.agent} />
       <label className="mt-5 flex items-center gap-1.5 text-[13px] text-fg-muted">
         At most
-        <NumberField label="Open runs at most" value={settings.runLimit} min={1} max={100} step={1} onSave={(n) => void setRunLimit(n)} />
+        <NumberField label="Open runs at most" value={settings.runLimit} min={1} max={100} step={1} onSave={(n) => void setRunLimit(of, n)} />
         open runs
       </label>
       <p className={note}>A run is open while it's in progress and until you've reviewed it. Agents get nothing from the queue while this many are open, so that they don't do more than you can look at. Routines on a schedule run anyway, and theirs don't count.</p>
       <label className="mt-4 flex items-center gap-1.5 text-[13px] text-fg-muted">
         Runs expire after
-        <NumberField label="Hours until a run expires" value={settings.runExpiryMinutes / 60} min={0.5} max={168} step={0.5} onSave={(h) => void setRunExpiry(Math.round(h * 60))} />
+        <NumberField label="Hours until a run expires" value={settings.runExpiryMinutes / 60} min={0.5} max={168} step={0.5} onSave={(h) => void setRunExpiry(of, Math.round(h * 60))} />
         hours
       </label>
       <p className={note}>A run that isn't handed in within {expiryText(settings.runExpiryMinutes)} is given up on, and its routine is due again. The agent can still hand it in.</p>
@@ -109,16 +113,14 @@ function General() {
 }
 
 /** The agent that does tasks by itself, and how often, or the way to connect one. */
-function ScheduledAgent() {
-  const agent = useStore((s) => s.settings.agent);
+function ScheduledAgent({ of, agent }: { of: string; agent: WorkspaceSettings["agent"] }) {
   const set = useStore((s) => s.set);
   const forget = useStore((s) => s.forgetAgent);
-  const workspace = useStore((s) => s.workspace);
   if (!agent)
     return (
       <div className="mt-3 flex items-center gap-3">
         <span className="text-[13px] text-fg-muted">No agent does routines by itself</span>
-        <ConnectAgentButton className="ml-auto" />
+        <ConnectAgentButton of={of} className="ml-auto" />
       </div>
     );
   return (
@@ -128,19 +130,19 @@ function ScheduledAgent() {
           <span className="size-1.5 rounded-full bg-add" />
           An agent looks for a routine {agent.pace}
         </span>
-        <Button variant="outline" onClick={() => set({ connectOpen: true })}>
+        <Button variant="outline" onClick={() => set({ connectOpen: of })}>
           Change
         </Button>
-        <Button onClick={() => void forget()}>Disconnect</Button>
+        <Button onClick={() => void forget(of)}>Disconnect</Button>
       </div>
-      <p className={note}>To stop it, delete the scheduled task “{scheduleId({ id: workspace })}” in Claude, then disconnect it here. Disconnecting alone doesn't stop it.</p>
+      <p className={note}>To stop it, delete the scheduled task “{scheduleId({ id: of })}” in Claude, then disconnect it here. Disconnecting alone doesn't stop it.</p>
     </>
   );
 }
 
-function Integrations() {
-  const linear = useStore((s) => s.linear);
-  const waiting = useStore((s) => s.linearWaiting);
+function Integrations({ of }: { of: string }) {
+  const linear = useStore((s) => linearIn(s, of));
+  const waiting = useStore((s) => s.linearWaiting === of);
   const load = useStore((s) => s.loadLinear);
   const connect = useStore((s) => s.connectLinear);
   const login = useStore((s) => s.loginLinear);
@@ -150,7 +152,7 @@ function Integrations() {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => void load(), [load]);
+  useEffect(() => void load(of), [load, of]);
 
   const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -165,12 +167,12 @@ function Integrations() {
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void attempt(() => connect(key));
+    void attempt(() => connect(of, key));
   };
 
   let body;
   if (!linear) body = <p className="text-[12px] text-fg-subtle">Asking Linear…</p>;
-  else if ("locked" in linear) body = <KeychainNotice disconnect />;
+  else if ("locked" in linear) body = <KeychainNotice of={of} disconnect />;
   else if ("error" in linear)
     body = (
       <>
@@ -178,10 +180,10 @@ function Integrations() {
           {linear.error}
         </p>
         <div className="mt-2 flex gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => void attempt(() => load())}>
+          <Button variant="outline" disabled={busy} onClick={() => void attempt(() => load(of))}>
             Try again
           </Button>
-          <Button disabled={busy} onClick={() => void attempt(() => disconnect())}>
+          <Button disabled={busy} onClick={() => void attempt(() => disconnect(of))}>
             Disconnect
           </Button>
         </div>
@@ -195,7 +197,7 @@ function Integrations() {
             <span className="size-1.5 rounded-full bg-add" />
             Connected to {linear.workspace} {linear.via === "login" ? "with your Linear login" : "with an API key"}
           </span>
-          <Button className="ml-auto" disabled={busy} onClick={() => void attempt(() => disconnect())}>
+          <Button className="ml-auto" disabled={busy} onClick={() => void attempt(() => disconnect(of))}>
             Disconnect
           </Button>
         </div>
@@ -207,7 +209,7 @@ function Integrations() {
               disabled={busy}
               onChange={(e) => {
                 const id = e.target.value;
-                void attempt(() => setTeam(id));
+                void attempt(() => setTeam(of, id));
               }}
               className="h-7 max-w-64 min-w-0 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted"
             >
@@ -226,7 +228,7 @@ function Integrations() {
         ) : (
           <p className="mt-4 text-[12px] text-fg-subtle">Roshi can't see any team in {linear.workspace}, so it can't create tickets there.</p>
         )}
-        <p className={note}>Tasks can have this team's labels and those of the whole Linear workspace, and their tickets get the same. All your Roshi workspaces use this connection, but each has its own team. To use another Linear workspace, disconnect and connect again.</p>
+        <p className={note}>Tasks can have this team's labels and those of the whole Linear workspace, and their tickets get the same. To use another Linear workspace, disconnect and connect again.</p>
       </>
     );
   else
@@ -238,7 +240,7 @@ function Integrations() {
             <Button onClick={cancel}>Cancel</Button>
           </div>
         ) : (
-          <Button variant="outline" disabled={busy} onClick={() => void attempt(login)}>
+          <Button variant="outline" disabled={busy} onClick={() => void attempt(() => login(of))}>
             Connect Linear
           </Button>
         )}
@@ -269,7 +271,7 @@ function Integrations() {
   return (
     <section>
       <h3 className={heading}>Linear</h3>
-      <p className={cn(note, "mb-3")}>Turns tasks into Linear tickets. Roshi keeps your login or API key in your keychain, and uses only one of them.</p>
+      <p className={cn(note, "mb-3")}>Turns this workspace's tasks into Linear tickets. Your other workspaces have their own connection, or none. Roshi keeps your login or API key in your keychain, and uses only one of them.</p>
       {body}
       {error && (
         <p role="alert" className="mt-2 text-[12px] break-words text-del">

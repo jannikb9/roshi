@@ -2,13 +2,16 @@ import * as Popover from "@radix-ui/react-popover";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 import { cn, timeAgo } from "../lib/utils";
-import { useStore } from "../store";
+import { linearIn, useStore } from "../store";
 import type { ActionItem, Label, LinearConnection, TeamLabel } from "../types";
 import { Button, CheckBox } from "./ui";
 
 /** Linear, once a team is picked that has the labels. */
 function useLabels(): LinearConnection | null {
-  return useStore((s) => (s.linear && "labels" in s.linear && s.linear.team ? s.linear : null));
+  return useStore((s) => {
+    const linear = linearIn(s, s.workspace);
+    return linear && "labels" in linear && linear.team ? linear : null;
+  });
 }
 
 const Dot = ({ color }: { color: string }) => <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />;
@@ -48,9 +51,10 @@ export function Labels({ item }: { item: ActionItem }) {
 
 function LabelMenu({ item, linear }: { item: ActionItem; linear: LinearConnection }) {
   const save = useStore((s) => s.setActionItemLabels);
+  const workspace = useStore((s) => s.workspace);
   const freshen = useStore((s) => s.freshenLinear);
   const load = useStore((s) => s.loadLinear);
-  const at = useStore((s) => s.linearAt);
+  const at = useStore((s) => s.linears[workspace]?.at ?? 0);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
@@ -74,7 +78,7 @@ function LabelMenu({ item, linear }: { item: ActionItem; linear: LinearConnectio
       onOpenChange={(to) => {
         setOpen(to);
         setFilter("");
-        if (to) void freshen();
+        if (to) void freshen(workspace);
       }}
     >
       <Popover.Trigger asChild>
@@ -119,7 +123,7 @@ function LabelMenu({ item, linear }: { item: ActionItem; linear: LinearConnectio
               disabled={busy}
               onClick={() => {
                 setBusy(true);
-                void load().finally(() => setBusy(false));
+                void load(workspace).finally(() => setBusy(false));
               }}
             >
               <RefreshCw className={cn("size-3", busy && "animate-spin")} /> Refresh
