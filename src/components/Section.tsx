@@ -45,7 +45,7 @@ export function Section({
   if (hidden) return null;
   const folded = collapsed || empty;
   return (
-    <section className="border-t border-border" data-collapsed={folded || undefined}>
+    <section data-space={id} className="border-t border-border" data-collapsed={folded || undefined}>
       <div className="group/section flex h-[34px] items-center gap-2 px-1">
         <button
           type="button"

@@ -1,10 +1,11 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Bot, CircleCheck, CircleDashed, CirclePause, Clock, Layers, ListPlus, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
+import { Bot, CircleCheck, CircleDashed, CirclePause, Clock, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
 import { isTauri } from "../lib/api";
 import type { Space, Task } from "../types";
+import { CreateMenu, useCreateOnRightClick } from "./CreateMenu";
 import { Nav, Scopes, SidebarFoot } from "./Nav";
 import { Section } from "./Section";
 import { WorkspaceMenu } from "./WorkspaceMenu";
@@ -31,6 +32,8 @@ export function Sidebar() {
   const view = useStore((s) => s.view);
   const spaces = useStore((s) => s.spaces);
   const tasks = useStore((s) => s.tasks);
+  const createSpace = useStore((s) => s.createSpace);
+  const rightClick = useCreateOnRightClick();
   const [filter, setFilter] = useState("");
   const running = tasks.filter((t) => t.status === "running");
 
@@ -61,10 +64,23 @@ export function Sidebar() {
             <SectionsMenu />
           </div>
           {/* Always scrolling keeps the room for the scrollbar, matched on the left, so rows stay as wide. */}
-          <div className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
+          <div onContextMenu={rightClick.onContextMenu} className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
             {spaces.map((space, index) => (
               <SpaceSection key={space.id} space={space} index={index} filter={filter.trim().toLowerCase()} />
             ))}
+          </div>
+          {rightClick.menu}
+          {/* Under the list rather than at its end, so it's in view however long the list is. */}
+          <div className="border-t border-border p-1.5">
+            <button
+              type="button"
+              onClick={() => void createSpace()}
+              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-fg-muted hover:bg-bg-hover hover:text-fg"
+            >
+              <Plus className="size-3.5 text-fg-subtle" />
+              New problem space
+              <kbd className="ml-auto font-sans text-[11px] text-fg-subtle">S</kbd>
+            </button>
           </div>
         </>
       )}
@@ -87,56 +103,6 @@ export function Sidebar() {
       )}
       <SidebarFoot />
     </aside>
-  );
-}
-
-/** The + menu: a task, a group or a problem space. */
-function CreateMenu() {
-  const createTask = useStore((s) => s.createTask);
-  const createArea = useStore((s) => s.createArea);
-  const createSpace = useStore((s) => s.createSpace);
-  const [open, setOpen] = useState(false);
-  const entries: [string, string, typeof Plus, () => Promise<void>][] = [
-    ["New routine", "R", ListPlus, createTask],
-    ["New group", "G", Layers, createArea],
-    ["New problem space", "S", Scan, createSpace],
-  ];
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Tooltip label="Create">
-        <Popover.Trigger
-          aria-label="Create"
-          className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle outline-none hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover data-[state=open]:text-fg"
-        >
-          <Plus size={15} />
-        </Popover.Trigger>
-      </Tooltip>
-      <Popover.Portal>
-        <Popover.Content
-          align="end"
-          sideOffset={4}
-          onOpenAutoFocus={(e) => e.preventDefault()}
-          onCloseAutoFocus={(e) => e.preventDefault()}
-          className="z-50 w-52 rounded-md border border-border bg-bg-raised p-1.5 text-[12.5px] text-fg-muted shadow-lg shadow-black/20 outline-none"
-        >
-          {entries.map(([label, key, Icon, create]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                void create();
-              }}
-              className="flex h-7 w-full items-center gap-2 rounded px-1.5 text-left hover:bg-bg-hover hover:text-fg"
-            >
-              <Icon className="size-3.5 text-fg-subtle" />
-              {label}
-              <kbd className="ml-auto font-sans text-[11px] text-fg-subtle">{key}</kbd>
-            </button>
-          ))}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
   );
 }
 
@@ -238,7 +204,7 @@ function SpaceSection({ space, index, filter }: { space: Space; index: number; f
         const list = listed.filter((t) => t.areaId === area.id);
         if (!list.length && filter) return null;
         return (
-          <div key={area.id}>
+          <div key={area.id} data-area={area.id}>
             <div className="group/area flex h-6 items-center gap-1.5 px-2 text-[11.5px] text-fg-faint">
               <GroupIcon group={area} className="size-3" />
               <span className="min-w-0 flex-1 truncate">{area.name}</span>

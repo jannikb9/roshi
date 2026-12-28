@@ -4,6 +4,7 @@ import { cn, plural } from "../lib/utils";
 import { focusedSpace, laneItems, useStore, type Slot } from "../store";
 import type { Area, Space } from "../types";
 import { Card } from "./Card";
+import { useCreateOnRightClick } from "./CreateMenu";
 import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, LookPicker, MenuLine } from "./LookMenu";
 import { firstLine, Markdown } from "./Markdown";
@@ -111,6 +112,7 @@ export function Board() {
   const flight = useStore((s) => s.flight);
   const inFocus = useStore(focusedSpace);
   const createSpace = useStore((s) => s.createSpace);
+  const rightClick = useCreateOnRightClick();
   const editing = useStore((s) => s.editing);
   const loadError = useStore((s) => s.loadError);
   const loaded = useStore((s) => s.flight > 0);
@@ -193,7 +195,8 @@ export function Board() {
 
   const drag = useRef<{ x: number; y: number } | null>(null);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("[data-card], [data-controls]")) return;
+    // With ⌃ it's a right click.
+    if (e.button !== 0 || e.ctrlKey || (e.target as HTMLElement).closest("[data-card], [data-controls]")) return;
     drag.current = { x: e.clientX, y: e.clientY };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -219,6 +222,7 @@ export function Board() {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={() => (drag.current = null)}
+      onContextMenu={rightClick.onContextMenu}
       className="relative h-full touch-none overflow-clip bg-bg-inset active:cursor-grabbing"
       style={{
         backgroundImage: "radial-gradient(var(--border-subtle) 1px, transparent 1px)",
@@ -238,6 +242,8 @@ export function Board() {
           ))}
         </div>
       </div>
+
+      {rightClick.menu}
 
       {(loadError || (loaded && !spaces.length)) && (
         <div data-controls className="absolute inset-0 grid place-content-center justify-items-center gap-3 text-center">
@@ -291,6 +297,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
   return (
     <section
       id={`space-${space.id}`}
+      data-space={space.id}
       data-look={space.color}
       className={cn(
         "relative rounded-2xl border bg-bg-raised transition-[opacity,border-color] duration-300",

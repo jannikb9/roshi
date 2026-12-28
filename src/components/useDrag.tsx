@@ -41,7 +41,8 @@ export function useDrag<Place>(on: { at: (x: number, y: number) => Place | null;
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
       dragged.current = false;
       pressed.current = e.target as Element;
-      if (e.button !== 0) return;
+      // With ⌃ it's a right click.
+      if (e.button !== 0 || e.ctrlKey) return;
       const el = e.currentTarget;
       const box = el.getBoundingClientRect();
       press.current = { x: e.clientX, y: e.clientY, left: box.left, top: box.top, width: el.offsetWidth, scale: box.width / el.offsetWidth };
