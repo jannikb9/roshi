@@ -1,4 +1,4 @@
-import { Circle, CircleCheck, ExternalLink, Plus } from "lucide-react";
+import { ChevronRight, Circle, CircleCheck, ExternalLink, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { cn, runState, timeAgo } from "../lib/utils";
@@ -15,10 +15,11 @@ import { RunIcon } from "./RunHistory";
 import { Button } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
 
-/** What there is to do: what agents suggest in runs you haven't reviewed, then what isn't done, the most urgent first. */
+/** What there is to do: what isn't done, the most urgent first, then what agents suggest in runs you haven't reviewed, folded until you open it. */
 export function ActionItems() {
   const s = useStore();
   const { freshenLinear, handWritten, actionAt, workspace } = s;
+  const [unfolded, setUnfolded] = useState(false);
   useEffect(() => void freshenLinear(workspace), [freshenLinear, workspace]);
   const inFocus = focusedSpace(s);
   const items = s.actionItems
@@ -43,34 +44,19 @@ export function ActionItems() {
       </ViewHeader>
       <div className="relative flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-3 pb-8">
+          <Items title="To do" list={open} shown={shown?.item} />
           {suggested.length > 0 && (
             <section className="mb-4">
-              <h2 className={listTitle}>
-                Suggested <span className="ml-1 text-[12px] font-normal text-fg-subtle">in runs you haven't reviewed</span>
+              <h2>
+                <button type="button" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} className={cn(listTitle, "flex w-full items-center gap-1 rounded-lg text-left hover:bg-bg-hover")}>
+                  Suggested <span className="tabular ml-1 text-[12px] font-normal text-fg-subtle">{suggested.length} in runs you haven't reviewed</span>
+                  <ChevronRight className={cn("size-3.5 text-fg-subtle transition-transform", unfolded && "rotate-90")} />
+                </button>
               </h2>
-              {suggested.map(({ suggestion, run, task }) => (
-                <SuggestedRow key={suggestion.id} suggestion={suggestion} run={run} task={task} />
-              ))}
+              {unfolded && suggested.map(({ suggestion, run, task }) => <SuggestedRow key={suggestion.id} suggestion={suggestion} run={run} task={task} />)}
             </section>
           )}
-          {(
-            [
-              ["To do", open],
-              ["Done", done],
-            ] as const
-          ).map(
-            ([title, list]) =>
-              list.length > 0 && (
-                <section key={title} className="mb-4">
-                  <h2 className={listTitle}>
-                    {title} <span className="tabular ml-1 text-[12px] font-normal text-fg-subtle">{list.length}</span>
-                  </h2>
-                  {list.map(({ item, source }) => (
-                    <Row key={item.id} item={item} task={source?.task} selected={item === shown?.item} />
-                  ))}
-                </section>
-              ),
-          )}
+          <Items title="Done" list={done} shown={shown?.item} />
           {!listed.length && !suggested.length && <p className="p-2.5 text-[13px] text-fg-subtle">Nothing to do. Agents suggest tasks in their runs, and you can write your own.</p>}
         </div>
         <section aria-label="Details" className="flex min-w-0 flex-1 flex-col border-l border-border-subtle">
@@ -79,6 +65,21 @@ export function ActionItems() {
         <SaveError />
       </div>
     </>
+  );
+}
+
+/** The action items that are done, or those that aren't. */
+function Items({ title, list, shown }: { title: string; list: { item: ActionItem; source: { task: Task } | null }[]; shown: ActionItem | undefined }) {
+  if (!list.length) return null;
+  return (
+    <section className="mb-4">
+      <h2 className={listTitle}>
+        {title} <span className="tabular ml-1 text-[12px] font-normal text-fg-subtle">{list.length}</span>
+      </h2>
+      {list.map(({ item, source }) => (
+        <Row key={item.id} item={item} task={source?.task} selected={item === shown} />
+      ))}
+    </section>
   );
 }
 
