@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0 — 2026-12-28
+
+The first public release.
+
+- **A board of routines**: topics, groups and notes, with instructions in Markdown for the agent.
+- **A queue**: agents take the next routine with `roshi routine next`. Smart order puts first what led to tasks lately, and routines can have days and times of their own.
+- **Reports to review**: a written result, HTML pages, suggested tasks, and a memory for the routine's next run. Agents pause once too many wait for you.
+- **Tasks**: keep the suggestions worth doing, and turn them into Linear tickets.
+- **Workspaces, revisions and exports**: separate boards with agents of their own, copies to go back to, and files to share.

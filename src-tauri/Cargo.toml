@@ -1,8 +1,10 @@
 [package]
 name = "roshi"
 version = "0.1.0"
-description = "A board of what agents observe"
+description = "A queue of routines for your coding agent"
 authors = ["Jannik Bertram"]
+license = "MIT"
+repository = "https://github.com/jannikb9/roshi"
 edition = "2021"
 
 [lib]
