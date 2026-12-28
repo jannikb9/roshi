@@ -1,15 +1,15 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Bot, CircleCheck, CircleDashed, CirclePause, Clock, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
+import { Bot, CircleCheck, CircleDashed, CirclePause, Clock, Keyboard, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
 import { isTauri } from "../lib/api";
 import type { Space, Task } from "../types";
 import { CreateMenu, useCreateOnRightClick } from "./CreateMenu";
-import { Nav, Scopes, SidebarFoot } from "./Nav";
+import { Nav, Scopes } from "./Nav";
 import { Section, SectionLine, type SectionSlot } from "./Section";
 import { WorkspaceMenu } from "./WorkspaceMenu";
-import { CheckBox, RunnerIcon, runnerName, GroupIcon, Tooltip, TooltipLine } from "./ui";
+import { CheckBox, RunnerIcon, runnerName, GroupIcon, IconButton, Tooltip, TooltipLine } from "./ui";
 
 /** Drawn in a plain browser only: in the app, macOS puts the real ones here. */
 function TrafficLights() {
@@ -32,7 +32,7 @@ export function Sidebar() {
   const view = useStore((s) => s.view);
   const spaces = useStore((s) => s.spaces);
   const tasks = useStore((s) => s.tasks);
-  const createSpace = useStore((s) => s.createSpace);
+  const set = useStore((s) => s.set);
   const rightClick = useCreateOnRightClick();
   const moveSpace = useStore((s) => s.moveSpace);
   const [filter, setFilter] = useState("");
@@ -57,6 +57,9 @@ export function Sidebar() {
     <aside className="sidebar-surface flex h-full w-[272px] shrink-0 flex-col border-r border-border-subtle">
       <div data-tauri-drag-region className="flex h-13 shrink-0 items-center justify-end gap-1 px-3">
         {!isTauri && <TrafficLights />}
+        <IconButton label="Keyboard shortcuts" shortcut="?" className="size-7" onClick={() => set({ shortcutsOpen: true })}>
+          <Keyboard size={15} />
+        </IconButton>
         <CreateMenu />
       </div>
       <WorkspaceMenu />
@@ -98,18 +101,6 @@ export function Sidebar() {
             )}
           </div>
           {rightClick.menu}
-          {/* Under the list rather than at its end, so it's in view however long the list is. */}
-          <div className="border-t border-border p-1.5">
-            <button
-              type="button"
-              onClick={() => void createSpace()}
-              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-fg-muted hover:bg-bg-hover hover:text-fg"
-            >
-              <Plus className="size-3.5 text-fg-subtle" />
-              New topic
-              <kbd className="ml-auto font-sans text-[11px] text-fg-subtle">S</kbd>
-            </button>
-          </div>
         </>
       )}
       {/* Who does the work: sessions on the subscription, and Haiku over the API for the simple tasks. */}
@@ -129,7 +120,6 @@ export function Sidebar() {
           </div>
         </div>
       )}
-      <SidebarFoot />
     </aside>
   );
 }

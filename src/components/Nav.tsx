@@ -1,8 +1,8 @@
-import { Keyboard, LayoutDashboard, ListOrdered, ListTodo, SlidersHorizontal } from "lucide-react";
+import { LayoutDashboard, ListOrdered, ListTodo } from "lucide-react";
 import { cn, runState } from "../lib/utils";
 import { focusedSpace, sourceOf, useStore } from "../store";
 import type { View } from "../types";
-import { IconButton, Tooltip, TooltipLine } from "./ui";
+import { Tooltip, TooltipLine } from "./ui";
 import { SpaceDot } from "./ViewHeader";
 
 /** The three places to work in, each with what waits for you there. */
@@ -74,21 +74,6 @@ export function Scopes({ view }: { view: Exclude<View, "board"> }) {
       {row("all", "All", undefined, !inFocus && !s.handWritten, listed.length, s.focusBoard)}
       {s.spaces.map((space) => row(space.id, space.name, space.color, inFocus === space.id, listed.filter((id) => id === space.id).length, () => s.focusSpace(space.id)))}
       {view === "actions" && (none > 0 || s.handWritten) && row("none", "No topic", undefined, s.handWritten, none, s.showHandWritten)}
-    </div>
-  );
-}
-
-/** What's about the app rather than the work. */
-export function SidebarFoot() {
-  const set = useStore((s) => s.set);
-  return (
-    <div className="flex items-center gap-1 border-t border-border px-2.5 py-2">
-      <button type="button" onClick={() => set({ settingsOf: "general" })} className="flex h-7 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] text-fg-subtle hover:bg-bg-hover hover:text-fg">
-        <SlidersHorizontal className="size-3.5" /> Settings
-      </button>
-      <IconButton label="Keyboard shortcuts" shortcut="?" className="size-7" onClick={() => set({ shortcutsOpen: true })}>
-        <Keyboard className="size-4" />
-      </IconButton>
     </div>
   );
 }
