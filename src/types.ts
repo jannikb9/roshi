@@ -247,7 +247,7 @@ export type View = "board" | "due" | "actions";
 /** How the due tasks are ordered. The next agent that asks gets the one on top. */
 export type DueOrder = "smart" | "manual" | "most-action-items" | "least-run" | "most-run";
 
-/** A task with an agent prompt and no run in progress, with what its place in the order is made of and how well it did so far. */
+/** A task that's due, with what its place in the order is made of and how well it did so far. */
 export interface DueTask {
   taskId: string;
   runs: number;
@@ -287,14 +287,14 @@ export interface ScheduledTask extends DueTask {
 }
 
 export interface Due {
-  /** Those with an agent prompt and a schedule. The due ones come first, and all of them by their time. */
+  /** Those with a schedule. The due ones come first, and all of them by their time. */
   scheduled: ScheduledTask[];
   order: DueOrder;
   /** How many of `tasks` are due: as many as more runs may be open. The others wait. */
   slots: number;
   /** The runs in progress and those to review, without those of tasks with a schedule. */
   open: number;
-  /** Those with an agent prompt, no schedule and no open run, the next first. */
+  /** Those with no schedule and no open run, the next first. */
   tasks: DueTask[];
 }
 

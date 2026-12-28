@@ -174,7 +174,7 @@ const sampleTasks = [
   task("t14", "search-product", "Search for 9 products by what they look like", "claude", "queued", [0, 9, "searches"]),
 ];
 
-// Two have no agent prompt, so that they're never due, and two have a schedule.
+// Two have no agent prompt, and two have a schedule.
 export const tasks: Task[] = sampleTasks.map((task) => ({
   ...task,
   spaceId: areas.find((a) => a.id === task.areaId)!.spaceId,
@@ -482,7 +482,7 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
   const isOpen = (r: Run) => ["running", "review"].includes(runState(r, settings.runExpiryMinutes, now));
   const timed = new Set(tasks.filter((t) => t.schedule).map((t) => t.id));
   const ready = tasks
-    .filter((t) => t.agentPrompt && !t.disabled && !runs.some((r) => r.taskId === t.id && (t.schedule ? runState(r, settings.runExpiryMinutes, now) === "running" : isOpen(r))))
+    .filter((t) => !t.disabled && !runs.some((r) => r.taskId === t.id && (t.schedule ? runState(r, settings.runExpiryMinutes, now) === "running" : isOpen(r))))
     .map((t) => {
       const own = runs.filter((r) => r.taskId === t.id);
       const items = actionItems.filter((a) => own.some((r) => r.suggestions.some((s) => s.id === a.suggestionId)));

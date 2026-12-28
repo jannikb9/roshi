@@ -105,7 +105,6 @@ function ScheduleForm({ task }: { task: Task }) {
                 {scheduleText(schedule)}. {agent ? `It starts when your agent next looks for a routine, which it does ${agent.pace}.` : "It starts when an agent next looks for a routine. None is connected yet."} If several times are missed, it runs once.
               </>
             ) : null)}
-          {on && !task.agentPrompt && " It needs instructions before it can run."}
         </p>
         {failed && saveError && (
           <p role="alert" className="mt-2 text-[12px] break-words text-del">

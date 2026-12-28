@@ -135,7 +135,6 @@ function TaskText({ task }: { task: Task }) {
               <RunIcon run={open} /> {stateLabel[runState(open, expiry)]}
             </span>
           ) : (
-            task.agentPrompt &&
             due &&
             place >= due.slots && (
               <span data-due className={cn(marker, "text-fg-subtle")}>

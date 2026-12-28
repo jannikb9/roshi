@@ -67,8 +67,6 @@ export function DueTasks() {
   });
   const slots = due && !("error" in due) ? due.slots : 0;
   const order = due && !("error" in due) ? due.order : null;
-  const withoutPrompt = tasks.filter((t) => !t.agentPrompt && !t.disabled && (!inFocus || t.spaceId === inFocus)).length;
-
   const disabled = tasks.filter((t) => t.disabled && (!inFocus || t.spaceId === inFocus));
 
   const openRuns = [...toReview, ...running];
@@ -180,7 +178,7 @@ export function DueTasks() {
                   {due.error}
                 </p>
               ) : queue.length ? (
-                <ol ref={list} aria-label="Routines with instructions">
+                <ol ref={list} aria-label="Up next">
                   {queue.map(({ due: one, index, task }, i) => {
                     const waiting = index >= slots;
                     return (
@@ -208,7 +206,7 @@ export function DueTasks() {
                   })}
                 </ol>
               ) : (
-                <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has instructions, no schedule and no open run.</p>
+                <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it's enabled and has no schedule and no open run.</p>
               )}
             </section>
 
@@ -232,17 +230,10 @@ export function DueTasks() {
               </section>
             )}
 
-            <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
-              {withoutPrompt > 0 && (
-                <p className="mb-1.5">
-                  {plural(withoutPrompt, "routine")} without instructions never {withoutPrompt === 1 ? "runs" : "run"}.
-                </p>
-              )}
-              <p>
-                Agents ask with <code className="font-mono text-fg-muted">roshi routine next{workspace !== "1" && ` --workspace ${workspace}`} --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi routine done &lt;run&gt;</code>.{" "}
-                <code className="font-mono text-fg-muted">roshi help</code> says more.
-              </p>
-            </div>
+            <p className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
+              Agents ask with <code className="font-mono text-fg-muted">roshi routine next{workspace !== "1" && ` --workspace ${workspace}`} --model &lt;model&gt;</code> and hand in with <code className="font-mono text-fg-muted">roshi routine done &lt;run&gt;</code>.{" "}
+              <code className="font-mono text-fg-muted">roshi help</code> says more.
+            </p>
           </div>
         </div>
 
@@ -504,10 +495,14 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
         <div className="mt-5 mb-1.5 flex items-center justify-between">
           <h3 className={title}>Instructions</h3>
           <Button className="text-fg-subtle" onClick={() => set({ promptOf: task.id })}>
-            <Bot className="size-3.5" /> Edit
+            <Bot className="size-3.5" /> {task.agentPrompt ? "Edit" : "Add"}
           </Button>
         </div>
-        <div className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 font-mono text-[12px] leading-5 break-words whitespace-pre-wrap text-fg-muted">{task.agentPrompt}</div>
+        {task.agentPrompt ? (
+          <div className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 font-mono text-[12px] leading-5 break-words whitespace-pre-wrap text-fg-muted">{task.agentPrompt}</div>
+        ) : (
+          <p className="text-[13px] text-fg-subtle">None. An agent goes by the title and details.</p>
+        )}
         {memory && (
           <>
             <h3 className={cn(title, "mt-6 mb-0.5")}>Memory</h3>

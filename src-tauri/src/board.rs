@@ -623,12 +623,8 @@ impl Store {
             }
         }
         let saved = match id {
-            // A task that gets its agent prompt only now becomes due after the others.
             Some(id) => self.conn.query_row(
-                &format!(
-                    "UPDATE tasks SET space_id = ?2, group_id = ?3, title = ?4, notes = ?5, agent_prompt = ?6,
-                    due_position = CASE WHEN agent_prompt = '' AND ?6 <> '' THEN {LAST} ELSE due_position END WHERE id = ?1 RETURNING *"
-                ),
+                "UPDATE tasks SET space_id = ?2, group_id = ?3, title = ?4, notes = ?5, agent_prompt = ?6 WHERE id = ?1 RETURNING *",
                 params![id, space_id, group_id, title, notes, agent_prompt],
                 task_from_row,
             ),

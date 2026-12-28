@@ -226,7 +226,9 @@ fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&
     if !description.is_empty() {
         text += &format!("\nAbout the topic:\n{description}\n");
     }
-    text += &format!("\nWhat to do:\n{}\n", task.agent_prompt);
+    if !task.agent_prompt.is_empty() {
+        text += &format!("\nWhat to do:\n{}\n", task.agent_prompt);
+    }
     if !task.notes.is_empty() {
         text += &format!("\nDetails:\n{}\n", task.notes);
     }
@@ -373,16 +375,19 @@ mod tests {
         let store = Store::open_at(&path).unwrap();
         let space = store.save_space(None, "Activation", "Two conditions:\n- weak\n- strong", "gray").unwrap();
         let bare = store.save_space(None, "Payment", "", "gray").unwrap();
-        let read = |space_id| {
-            let task = store.save_task(None, space_id, None, "Chart", "", "Make a chart.").unwrap();
+        let read = |space_id, prompt| {
+            let task = store.save_task(None, space_id, None, "Chart", "", prompt).unwrap();
             let run = store.start_run(task.id, "model").unwrap();
             let (space, description, group) = whereabouts(&store, &task).unwrap();
             brief(&task, &run_name(FIRST, run.id), &space, &description, group.as_deref(), None)
         };
-        let text = read(space.id);
+        let text = read(space.id, "Make a chart.");
         assert!(text.contains("Topic: Activation\n\nAbout the topic:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
-        let text = read(bare.id);
+        let text = read(bare.id, "Make a chart.");
         assert!(text.contains("Topic: Payment\n\nWhat to do:\nMake a chart.\n"), "{text}");
+        // Without instructions, the title says it all.
+        let text = read(bare.id, "");
+        assert!(text.contains("of “Chart”\nTopic: Payment\n\nWhen it's done"), "{text}");
         drop(store);
         let _ = std::fs::remove_file(&path);
     }

@@ -63,14 +63,14 @@ pub struct Scheduled {
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Due {
-    /// Those with an agent prompt and a schedule. The due ones come first, and all of them by their time.
+    /// Those with a schedule. The due ones come first, and all of them by their time.
     pub scheduled: Vec<Scheduled>,
     pub order: Order,
     /// How many of `tasks` are due: as many as more runs may be open. The others wait.
     pub slots: i64,
     /// The runs in progress and those to review, without those of tasks with a schedule.
     pub open: i64,
-    /// Those with an agent prompt, no schedule and no open run, the next first.
+    /// Those with no schedule and no open run, the next first.
     pub tasks: Vec<DueTask>,
 }
 
@@ -101,7 +101,7 @@ pub enum Next {
     Run(Task, Run),
     /// As many runs are open as may be.
     Full { open: i64, limit: i64 },
-    /// No task has an agent prompt and no open run.
+    /// No scheduled time has come, and the queue is empty.
     Nothing,
 }
 
@@ -248,7 +248,7 @@ impl Store {
                 t.schedule, t.scheduled_at,
                 (SELECT MAX(r.started_at) FROM runs r WHERE r.task_id = t.id AND r.completed_at IS NOT NULL)
             FROM tasks t
-            WHERE t.agent_prompt <> '' AND NOT t.disabled AND NOT EXISTS (
+            WHERE NOT t.disabled AND NOT EXISTS (
                 SELECT 1 FROM runs r WHERE r.task_id = t.id AND (
                     r.completed_at IS NULL AND r.started_at > ?1 OR t.schedule IS NULL AND r.completed_at IS NOT NULL AND r.reviewed_at IS NULL
                 )
@@ -331,9 +331,6 @@ impl Store {
     pub fn start_task(&self, id: i64, model: &str) -> Result<(Task, Run)> {
         let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
         let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [id], task_from_row).optional())?.ok_or_else(|| format!("There's no routine {id}"))?;
-        if task.agent_prompt.is_empty() {
-            return Err(format!("“{}” has no instructions, which say how to do it", task.title));
-        }
         if task.disabled {
             return Err(format!("“{}” is disabled. Enable it in Roshi to run it", task.title));
         }
@@ -444,11 +441,12 @@ mod tests {
     }
 
     #[test]
-    fn only_tasks_with_a_prompt_and_no_run_in_progress_are_due() {
+    fn only_tasks_with_no_open_run_are_due() {
         let (dir, store) = fixture("which");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
         let task = |title: &str, prompt: &str| store.save_task(None, space, None, title, "", prompt).unwrap().id;
-        let (a, _, c) = (task("A", "Do it"), task("B", ""), task("C", "Do it"));
+        // One without instructions is due as any other.
+        let (a, c) = (task("A", "Do it"), task("C", ""));
         assert_eq!(ids(&store.due().unwrap()), [a, c]);
 
         let (next, run) = started(store.next_task("claude-opus-5-5").unwrap());
@@ -516,8 +514,9 @@ mod tests {
         store.set_run_reviewed(run.id, true).unwrap();
         assert_eq!(ids(&store.due().unwrap()), [c, a, b]);
 
-        // One that gets its prompt only now comes last.
+        // A new one comes last, and writing its instructions doesn't move the others.
         let late = store.save_task(None, space, None, "Late", "", "").unwrap();
+        store.save_task(Some(c), space, None, "C", "", "").unwrap();
         store.save_task(Some(late.id), space, None, "Late", "", "Do it").unwrap();
         assert_eq!(ids(&store.due().unwrap()), [c, a, b, late.id]);
         assert!(store.run(999).is_err());
@@ -528,8 +527,8 @@ mod tests {
     fn a_task_you_pick_starts_over_the_limit_but_not_twice() {
         let (dir, store) = fixture("picked");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str, prompt: &str| store.save_task(None, space, None, title, "", prompt).unwrap().id;
-        let (a, b, bare) = (task("A", "Do it"), task("B", "Do it"), task("C", ""));
+        let task = |title: &str| store.save_task(None, space, None, title, "", "").unwrap().id;
+        let (a, b) = (task("A"), task("B"));
         store.set_run_limit(1).unwrap();
         store.start_run(a, "m").unwrap();
         let (picked, run) = store.start_task(b, "m").unwrap();
@@ -540,7 +539,6 @@ mod tests {
         store.set_run_reviewed(run.id, true).unwrap();
         assert!(store.start_task(b, " ").is_err());
         assert!(store.start_task(b, "m").is_ok());
-        assert!(store.start_task(bare, "m").unwrap_err().contains("no instructions"));
         assert!(store.start_task(999, "m").is_err());
         assert_eq!(store.board().unwrap().runs.len(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
