@@ -1,7 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronsUpDown, Pencil, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { scheduleId } from "../lib/agent";
+import { scheduleName } from "../lib/agent";
 import { cn, plural } from "../lib/utils";
 import { useStore } from "../store";
 import { DeleteItem, MenuLine } from "./LookMenu";
@@ -23,7 +23,7 @@ export function WorkspaceMenu() {
   const elsewhere = s.workspaces.reduce((n, w) => n + (w.id === here.id ? 0 : w.toReview), 0);
   const all = [plural(s.spaces.length, "topic"), plural(s.tasks.length, "routine"), plural(s.runs.length, "run"), plural(s.actionItems.length, "task")];
   const warning = `Deletes this workspace for good, with ${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}, and its revisions. To keep a copy, export it first under File, Revisions.${
-    s.settings.agent ? ` Also delete the scheduled task “${scheduleId(here)}” in Claude.` : ""
+    s.settings.agent ? ` Also delete the scheduled task ${scheduleName(here)} in Claude.` : ""
   }`;
 
   return (

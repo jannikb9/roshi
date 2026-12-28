@@ -4,7 +4,13 @@ import type { Task, Workspace } from "../types";
 const ROSHI = "/Applications/Roshi.app/Contents/MacOS/roshi";
 
 /** The scheduled task's ID in Claude. The first workspace has the one from before there were others, whose schedules go on. */
-export const scheduleId = (workspace: Pick<Workspace, "id">) => (workspace.id === "1" ? "roshi-next-task" : `roshi-next-task-${workspace.id}`);
+const scheduleId = (workspace: Pick<Workspace, "id">) => (workspace.id === "1" ? "roshi-next-task" : `roshi-next-task-${workspace.id}`);
+
+/** What Claude lists the scheduled task as. It follows the workspace's name, which the ID can't: with another ID it would be another task. */
+const scheduleTitle = (workspace: Pick<Workspace, "name">) => `Roshi: ${workspace.name}`;
+
+/** How to find the scheduled task in Claude. One from before they had titles is listed by its ID. */
+export const scheduleName = (workspace: Workspace) => `“${scheduleTitle(workspace)}” (${scheduleId(workspace)})`;
 
 const steps = (start: string, otherwise: string) => `1. Run: ${ROSHI} ${start} --model <your model ID>
    ${otherwise}
@@ -22,11 +28,12 @@ export const schedulePrompt = (workspace: Workspace, pace: string, cron: string)
   `Set up a local scheduled task that works through the routines in my Roshi workspace “${workspace.name}”, or update it if I already have it.
 
 Task ID: ${scheduleId(workspace)}
+Title: ${scheduleTitle(workspace)}
 `,
   `Schedule: ${pace} (cron ${cron}, my local time)`,
   `
 
-First look for exactly that ID in my scheduled tasks. If it's there, change its schedule to the one above, and its instructions if they differ from those below. Otherwise create it. Never make a second one. Leave scheduled tasks with other IDs alone: they're for other workspaces.
+First look for exactly that ID in my scheduled tasks. If it's there, change its schedule and title to the ones above, and its instructions if they differ from those below. Otherwise create it. Never make a second one. Leave scheduled tasks with other IDs alone: they're for other workspaces.
 
 It has to run on this Mac. A cloud task can't reach Roshi's data, and a /loop ends with its session.
 

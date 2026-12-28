@@ -1,6 +1,6 @@
 import { Plug, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { scheduleId } from "../lib/agent";
+import { scheduleName } from "../lib/agent";
 import { cn } from "../lib/utils";
 import { linearIn, settingsIn, useStore } from "../store";
 import type { Settings as WorkspaceSettings, SettingsSection } from "../types";
@@ -116,6 +116,7 @@ function AgentSettings({ of, settings }: { of: string; settings: WorkspaceSettin
 function ScheduledAgent({ of, agent }: { of: string; agent: WorkspaceSettings["agent"] }) {
   const set = useStore((s) => s.set);
   const forget = useStore((s) => s.forgetAgent);
+  const workspace = useStore((s) => s.workspaces.find((w) => w.id === of)!);
   if (!agent)
     return (
       <div className="mt-3 flex items-center gap-3">
@@ -135,7 +136,7 @@ function ScheduledAgent({ of, agent }: { of: string; agent: WorkspaceSettings["a
         </Button>
         <Button onClick={() => void forget(of)}>Disconnect</Button>
       </div>
-      <p className={note}>To stop it, delete the scheduled task “{scheduleId({ id: of })}” in Claude, then disconnect it here. Disconnecting alone doesn't stop it.</p>
+      <p className={note}>To stop it, delete the scheduled task {scheduleName(workspace)} in Claude, then disconnect it here. Disconnecting alone doesn't stop it.</p>
     </>
   );
 }
