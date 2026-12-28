@@ -1,4 +1,4 @@
-import { ChevronRight, Circle, CircleCheck, ExternalLink, Plus } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleCheck, Copy, Link, Plus, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { cn, runState, timeAgo } from "../lib/utils";
@@ -12,7 +12,7 @@ import { DeleteItem } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { byPriority, PrioritySelect, PriorityIcon, PriorityTag } from "./Priority";
 import { RunIcon } from "./RunHistory";
-import { Button } from "./ui";
+import { Button, IconButton, LinearIcon } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
 
 /** What there is to do: what isn't done, the most urgent first, then what agents suggest in runs you haven't reviewed, folded until you open it. */
@@ -213,6 +213,29 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
   );
 }
 
+/** Copies `text`, and shows for a moment that it did. */
+function CopyButton({ label, text, icon: Icon, onError }: { label: string; text: string; icon: LucideIcon; onError: (error: string | null) => void }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = () =>
+    navigator.clipboard.writeText(text).then(
+      () => {
+        onError(null);
+        setCopied(true);
+      },
+      (e) => onError(`It wasn't copied: ${e}`),
+    );
+  return (
+    <IconButton label={copied ? "Copied" : label} className="size-7" onClick={() => void copy()}>
+      {copied ? <Check className="size-3.5 text-add" /> : <Icon className="size-3.5" />}
+    </IconButton>
+  );
+}
+
 /** An action item's ticket in Linear, or what it takes to create it. */
 function Linear({ item }: { item: ActionItem }) {
   const workspace = useStore((s) => s.workspace);
@@ -238,9 +261,13 @@ function Linear({ item }: { item: ActionItem }) {
   if (item.ticket) {
     return (
       <>
-        <Button variant="outline" title={item.ticket.url} onClick={() => void attempt(() => api.openTicket(item.id))}>
-          {item.ticket.name} in Linear <ExternalLink className="size-3.5" />
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button variant="outline" title={item.ticket.url} aria-label={`Open ${item.ticket.name} in Linear`} className="mr-1" onClick={() => void attempt(() => api.openTicket(item.id))}>
+            <LinearIcon /> {item.ticket.name}
+          </Button>
+          <CopyButton label={`Copy ${item.ticket.name}`} text={item.ticket.name} icon={Copy} onError={setError} />
+          <CopyButton label="Copy link" text={item.ticket.url} icon={Link} onError={setError} />
+        </div>
         {says(error)}
       </>
     );
