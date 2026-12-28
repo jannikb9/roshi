@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
+import { noteBoxes, pushes, spaceBoxes, under } from "./lib/layout";
 import * as mock from "./mock";
-import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Workspace } from "./types";
+import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Workspace } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -24,6 +25,14 @@ export interface Slot {
   before: string | null;
 }
 
+/** What's being dragged over the board, and how far it has come: a problem space with the notes on it, or a note. */
+export interface Moving {
+  space: string | null;
+  notes: string[];
+  dx: number;
+  dy: number;
+}
+
 /** What's open among the due tasks: a run in progress or to review, or a task that waits for one. */
 export type DueAt = { runId: string } | { taskId: string };
 
@@ -44,6 +53,7 @@ interface State {
   /** Every time a task was done, the latest first. */
   runs: Run[];
   actionItems: ActionItem[];
+  notes: Note[];
   /** Linear's teams, or with `null` that it isn't connected. Nothing while that isn't known. */
   linear: LinearConnection | LinearLocked | { teams: null } | { error: string } | null;
   /** When Linear last said what's in it. */
@@ -96,6 +106,7 @@ interface State {
   dropAt: Place | null;
   /** Where the group being dragged would go. */
   dropSlot: Slot | null;
+  moving: Moving | null;
   /** Why the last change was undone, or nothing was created. */
   saveError: string | null;
   /** Why the board couldn't be read. */
@@ -132,11 +143,19 @@ interface State {
   /** Starts writing something in place, or stops. */
   edit: (editing: Editing | null) => void;
   /** These create one with a name to type over. Without a problem space it's the one in focus, and while there's none at all, it's a problem space they create. */
-  createSpace: () => Promise<void>;
+  createSpace: (at?: Point) => Promise<void>;
   createArea: (spaceId?: string) => Promise<void>;
   createTask: (spaceId?: string, areaId?: string) => Promise<void>;
+  createNote: (at: Point) => Promise<void>;
   /** These show the change at once, and undo it if it can't be saved. */
-  updateSpace: (id: string, change: Partial<Omit<Space, "id">>) => Promise<void>;
+  /**
+   * Puts a problem space, with the notes on it, or a note somewhere on the board. From the first time
+   * on, everything stays where it is then, instead of being laid out by the board.
+   */
+  arrange: (to?: { space?: Position; note?: Position }) => Promise<void>;
+  updateNote: (id: string, change: Partial<Pick<Note, "text" | "color">>) => Promise<void>;
+  deleteNote: (id: string) => Promise<void>;
+  updateSpace: (id: string, change: Partial<Pick<Space, "name" | "question" | "color">>) => Promise<void>;
   updateArea: (id: string, change: Partial<Pick<Area, "name" | "icon" | "color">>) => Promise<void>;
   /** Takes its tasks along. */
   moveArea: (id: string, to: Slot) => Promise<void>;
@@ -193,7 +212,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -278,6 +297,9 @@ export function sourceOf(s: Pick<State, "runs" | "tasks">, item: Pick<ActionItem
 
 const HOUR = 3_600_000;
 
+/** Between a new problem space and those above it, as much as where the board lays them out. */
+const SPACE_GAP = 96;
+
 /** Which reading of the due tasks is the latest: one that comes back after a later one is dropped. */
 let dueAsked = 0;
 
@@ -329,7 +351,7 @@ export const useStore = create<State>((set, get) => {
       if (asked === linearAsked && !keep) linearIs({ error: String(e) });
     }
   };
-  const update = async <K extends "spaces" | "areas" | "tasks" | "actionItems", Row extends State[K][number]>(key: K, id: string, change: Partial<Row>, save: (row: Row) => Promise<unknown>) => {
+  const update = async <K extends "spaces" | "areas" | "tasks" | "actionItems" | "notes", Row extends State[K][number]>(key: K, id: string, change: Partial<Row>, save: (row: Row) => Promise<unknown>) => {
     const find = () => (get()[key] as Row[]).find((row) => row.id === id);
     const put = (part: Partial<Row>) => set((s) => ({ [key]: (s[key] as Row[]).map((row) => (row.id === id ? { ...row, ...part } : row)) }) as Partial<State>);
     const row = find();
@@ -345,7 +367,7 @@ export const useStore = create<State>((set, get) => {
       });
     } catch (e) {
       put(before);
-      set({ saveError: `“${"title" in row ? row.title : row.name}” wasn't changed: ${e}` });
+      set({ saveError: `${"text" in row ? "The note" : `“${"title" in row ? row.title : row.name}”`} wasn't changed: ${e}` });
     }
   };
 
@@ -389,6 +411,7 @@ export const useStore = create<State>((set, get) => {
           dragging: false,
           dropAt: null,
           dropSlot: null,
+          moving: null,
           hiddenSections: {},
           holding: false,
         }));
@@ -410,6 +433,7 @@ export const useStore = create<State>((set, get) => {
   items: hasAgents ? mock.items : [],
   runs: [],
   actionItems: [],
+  notes: [],
   linear: null,
   linearAt: 0,
   linearWaiting: false,
@@ -447,6 +471,7 @@ export const useStore = create<State>((set, get) => {
   dragging: false,
   dropAt: null,
   dropSlot: null,
+  moving: null,
   saveError: null,
   loadError: null,
   hiddenSections: {},
@@ -666,11 +691,70 @@ export const useStore = create<State>((set, get) => {
     }, 1800);
   },
   edit: (editing) => set({ editing }),
-  createSpace: async () => {
+  createSpace: async (at) => {
     const space = await created(() => api.saveSpace(null, { name: "New problem space", question: "", color: "gray" }));
     if (!space) return;
+    const boxes = spaceBoxes();
+    // Once they're where you put them, a new one goes below them all.
+    if (!at && boxes.length && get().spaces.some((sp) => sp.x !== null)) {
+      at = { x: Math.min(...boxes.map((b) => b.x)), y: Math.max(...boxes.map((b) => b.y + b.height)) + SPACE_GAP };
+    }
     set((s) => ({ view: "board", spaces: [...s.spaces, space], editing: { type: "space", id: space.id, field: "name", fresh: true } }));
+    if (at) void get().arrange({ space: { id: space.id, ...at } });
     get().focusSpace(space.id);
+  },
+  createNote: async (at) => {
+    const note = await created(() => api.saveNote(null, { text: "", color: "amber", x: Math.round(at.x), y: Math.round(at.y) }));
+    if (!note) return;
+    set((s) => ({ view: "board", notes: [...s.notes, note], editing: { type: "note", id: note.id, fresh: true } }));
+    // It's next to or on something, which mustn't be laid out elsewhere when another one grows.
+    void get().arrange();
+  },
+  arrange: async (to = {}) => {
+    const before = get();
+    // As they are on screen, which is further down than where they were put if something pushes them.
+    const boxes = spaceBoxes();
+    const after = boxes.map((b) => (b.id === to.space?.id ? { ...b, ...to.space } : b));
+    const down = pushes(after);
+    const spaceTo = new Map(after.map((b) => [b.id, { x: b.x, y: b.y + down.get(b.id)! }]));
+    // One that was just created, and isn't on screen yet.
+    if (to.space && !spaceTo.has(to.space.id)) spaceTo.set(to.space.id, to.space);
+    const noteTo = new Map(
+      noteBoxes().map((n) => {
+        if (n.id === to.note?.id) return [n.id, to.note];
+        const on = boxes.find((b) => b.id === under(n, boxes));
+        const now = on && spaceTo.get(on.id)!;
+        return [n.id, { x: n.x + (now ? now.x - on.x : 0), y: n.y + (now ? now.y - on.y : 0) }];
+      }),
+    );
+    const moved = (all: { id: string; x: number | null; y: number | null }[], to: Map<string, Point>) =>
+      all.flatMap(({ id, x, y }) => {
+        const at = to.get(id);
+        const next = at && { id, x: Math.round(at.x), y: Math.round(at.y) };
+        return next && (next.x !== x || next.y !== y) ? next : [];
+      });
+    const [spaces, notes] = [moved(before.spaces, spaceTo), moved(before.notes, noteTo)];
+    if (!spaces.length && !notes.length) return;
+    const put = (spaces: Pick<Space, "id" | "x" | "y">[], notes: Position[]) =>
+      set((s) => ({
+        spaces: s.spaces.map((sp) => ({ ...sp, ...spaces.find((p) => p.id === sp.id) })),
+        notes: s.notes.map((n) => ({ ...n, ...notes.find((p) => p.id === n.id) })),
+      }));
+    put(spaces, notes);
+    set({ saveError: null });
+    try {
+      await inTurn(() => api.arrange(spaces, notes));
+    } catch (e) {
+      put(
+        before.spaces.filter((sp) => spaces.some((p) => p.id === sp.id)).map(({ id, x, y }) => ({ id, x, y })),
+        before.notes.filter((n) => notes.some((p) => p.id === n.id)).map(({ id, x, y }) => ({ id, x, y })),
+      );
+      set({ saveError: `Nothing was moved: ${e}` });
+    }
+  },
+  updateNote: (id, change) => update("notes", id, change, (note) => api.saveNote(id, note)),
+  deleteNote: async (id) => {
+    if (await deleted(() => api.deleteNote(id))) set((s) => ({ notes: s.notes.filter((n) => n.id !== id) }));
   },
   createArea: async (given) => {
     const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;

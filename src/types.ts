@@ -30,7 +30,27 @@ export interface Space {
   /** What the tasks in it are trying to understand. */
   question: string;
   color: Color;
+  /** Where on the board you put it, or `null` while the board lays it out itself. */
+  x: number | null;
+  y: number | null;
 }
+
+/** Text put anywhere on the board, which belongs to nothing. */
+export interface Note {
+  id: string;
+  text: string;
+  color: Color;
+  x: number;
+  y: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** Where a problem space or a note goes on the board. */
+export type Position = Point & { id: string };
 
 /** A group of tasks in a problem space: a lane on the board. */
 export interface Area {
@@ -215,6 +235,7 @@ export interface LogEntry {
 export type Editing = { id: string; fresh?: boolean } & (
   | { type: "space"; field: "name" | "question" }
   | { type: "area" }
+  | { type: "note" }
   | { type: "task"; field: "title" | "notes" }
 );
 
@@ -289,6 +310,7 @@ export interface Counts {
   runs: number;
   artifacts: number;
   actionItems: number;
+  notes: number;
 }
 
 /** A copy of the whole board, to go back to. */

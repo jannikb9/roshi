@@ -1,7 +1,8 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Layers, ListPlus, Plus, Scan } from "lucide-react";
+import { Layers, ListPlus, Plus, Scan, StickyNote } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { useStore } from "../store";
+import type { Point } from "../types";
 import { MenuLine } from "./LookMenu";
 import { Tooltip } from "./ui";
 
@@ -60,17 +61,21 @@ interface Spot {
   y: number;
   spaceId?: string;
   areaId?: string;
+  /** The same spot on the board, if it was there. */
+  at?: Point;
 }
 
 /**
  * What a right click creates: a routine or a group in the problem space under the pointer, or a
- * new problem space anywhere. What it's on says so with `data-space` and `data-area`. Text that's
+ * new problem space anywhere. On the board, whose `toBoard` says where a point of the window is on it,
+ * also a note right there. What it's on says so with `data-space` and `data-area`. Text that's
  * being written and links keep the system's menu.
  */
-export function useCreateOnRightClick() {
+export function useCreateOnRightClick(toBoard?: (x: number, y: number) => Point) {
   const createTask = useStore((s) => s.createTask);
   const createArea = useStore((s) => s.createArea);
   const createSpace = useStore((s) => s.createSpace);
+  const createNote = useStore((s) => s.createNote);
   const [spot, setSpot] = useState<Spot | null>(null);
 
   const onContextMenu = (e: MouseEvent<HTMLElement>) => {
@@ -84,6 +89,7 @@ export function useCreateOnRightClick() {
       y: e.clientY,
       spaceId: on.closest<HTMLElement>("[data-space]")?.dataset.space,
       areaId: on.closest<HTMLElement>("[data-area]")?.dataset.area,
+      at: toBoard?.(e.clientX, e.clientY),
     });
   };
   const pick = (create: () => Promise<void>) => () => {
@@ -115,7 +121,13 @@ export function useCreateOnRightClick() {
               <MenuLine />
             </>
           )}
-          <Item icon={Scan} shortcut="S" onClick={pick(createSpace)}>
+          {spot.at && (
+            <Item icon={StickyNote} onClick={pick(() => createNote(spot.at!))}>
+              Add note
+            </Item>
+          )}
+          {/* Between the others it goes where you clicked, but not on top of one. */}
+          <Item icon={Scan} shortcut="S" onClick={pick(() => createSpace(spot.spaceId ? undefined : spot.at))}>
             New problem space
           </Item>
         </Popover.Content>

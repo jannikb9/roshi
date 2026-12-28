@@ -250,6 +250,7 @@ const kinds: [keyof Counts, string][] = [
   ["runs", "Runs"],
   ["artifacts", "Artifacts"],
   ["actionItems", "Tasks"],
+  ["notes", "Notes"],
 ];
 
 const isEmpty = (counts: Counts) => kinds.every(([key]) => counts[key] === 0);

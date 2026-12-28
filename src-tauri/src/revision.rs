@@ -3,13 +3,13 @@
 //! importing a file replace the board, and save it as a revision first.
 //!
 //! The board is what you and the agents wrote: problem spaces, groups, tasks and their order, runs
-//! with what came out, and action items. How many runs may be open, when they expire, and the
+//! with what came out, action items and notes. How many runs may be open, when they expire, and the
 //! connected agent are about this Mac and stay as they are. The Linear login is in the keychain.
 //!
 //! Agents hand in runs by number, also after the board was replaced. A run in progress stays when
 //! its task is on the new board too, under its number, and a number is never given out twice.
 
-use crate::board::{artifact_name, now_ms, priority, required, sql, with_store, Artifact, Label, Result, Store, Suggestion, Ticket, LAST_RUN};
+use crate::board::{artifact_name, now_ms, priority, required, sql, with_store, Artifact, Label, Note, Result, Store, Suggestion, Ticket, LAST_RUN};
 use crate::due::Order;
 use crate::schedule::Schedule;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -51,6 +51,9 @@ struct Contents {
     tasks: Vec<TaskRow>,
     runs: Vec<RunRow>,
     action_items: Vec<ActionItemRow>,
+    /// Boards saved before there were any don't have them.
+    #[serde(default)]
+    notes: Vec<Note>,
     due_order: Order,
 }
 
@@ -62,6 +65,11 @@ struct SpaceRow {
     question: String,
     color: String,
     created_at: i64,
+    /// Boards saved before problem spaces could be moved don't have them.
+    #[serde(default)]
+    x: Option<i64>,
+    #[serde(default)]
+    y: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,6 +155,9 @@ pub struct Counts {
     pub runs: usize,
     pub artifacts: usize,
     pub action_items: usize,
+    /// Not counted before there were any.
+    #[serde(default)]
+    pub notes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -193,6 +204,7 @@ impl Contents {
             runs: self.runs.len(),
             artifacts: self.runs.iter().map(|r| r.artifacts.len()).sum(),
             action_items: self.action_items.len(),
+            notes: self.notes.len(),
         }
     }
 
@@ -213,7 +225,7 @@ impl Contents {
         let due_order: Option<String> = sql(conn.query_row("SELECT value FROM settings WHERE key = ?1", [crate::due::ORDER], |r| r.get(0)).optional())?;
         Ok(Self {
             spaces: all(conn, "SELECT * FROM spaces ORDER BY id", |r| {
-                Ok(SpaceRow { id: r.get("id")?, name: r.get("name")?, question: r.get("question")?, color: r.get("color")?, created_at: r.get("created_at")? })
+                Ok(SpaceRow { id: r.get("id")?, name: r.get("name")?, question: r.get("question")?, color: r.get("color")?, created_at: r.get("created_at")?, x: r.get("x")?, y: r.get("y")? })
             })?,
             groups: all(conn, "SELECT * FROM task_groups ORDER BY id", |r| {
                 Ok(GroupRow {
@@ -271,6 +283,7 @@ impl Contents {
                     labels: item.labels,
                 })
             })?,
+            notes: all(conn, "SELECT * FROM notes ORDER BY id", crate::board::note_from_row)?,
             due_order: due_order.and_then(|o| serde_json::from_str(&o).ok()).unwrap_or_default(),
         })
     }
@@ -322,9 +335,12 @@ impl Contents {
 
     fn write(&self, tx: &Transaction) -> rusqlite::Result<()> {
         // The rest goes with the problem spaces.
-        tx.execute_batch("DELETE FROM action_items; DELETE FROM spaces;")?;
+        tx.execute_batch("DELETE FROM action_items; DELETE FROM notes; DELETE FROM spaces;")?;
         for s in &self.spaces {
-            tx.execute("INSERT INTO spaces (id, name, question, color, created_at) VALUES (?1, ?2, ?3, ?4, ?5)", params![s.id, s.name, s.question, s.color, s.created_at])?;
+            tx.execute("INSERT INTO spaces (id, name, question, color, created_at, x, y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![s.id, s.name, s.question, s.color, s.created_at, s.x, s.y])?;
+        }
+        for n in &self.notes {
+            tx.execute("INSERT INTO notes (id, text, color, x, y, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![n.id, n.text, n.color, n.x, n.y, n.created_at])?;
         }
         for g in &self.groups {
             tx.execute(
@@ -576,7 +592,7 @@ pub async fn import_board(workspace: i64, path: PathBuf) -> Result<Replacement> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::NewSuggestion;
+    use crate::board::{NewSuggestion, Position};
 
     fn fixture(name: &str) -> (PathBuf, Store) {
         let dir = std::env::temp_dir().join(format!("roshi-revision-{name}-{}", std::process::id()));
@@ -611,6 +627,8 @@ mod tests {
         store.arrange_due(&[other, done]).unwrap();
         store.set_task_schedule(done, Some(&Schedule { days: vec![7], times: vec!["09:00".into()] })).unwrap();
         store.set_task_disabled(done, true).unwrap();
+        store.arrange(&[Position { id: space, x: -40, y: 80 }], &[]).unwrap();
+        store.save_note(None, "Ask support", "amber", 5, -6).unwrap();
         (done, other)
     }
 
@@ -648,14 +666,21 @@ mod tests {
     }
 
     #[test]
-    fn reads_boards_from_before_there_were_labels_memory_and_schedules() {
+    fn reads_boards_from_before_there_were_labels_memory_schedules_and_notes() {
         let (dir, store) = fixture("no-labels");
         fill(&store);
         let mut before = contents(&store);
         before.action_items.iter_mut().for_each(|item| item.labels.clear());
         before.runs.iter_mut().for_each(|run| run.memory = None);
         before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled) = (None, None, false));
+        before.spaces.iter_mut().for_each(|space| (space.x, space.y) = (None, None));
+        before.notes.clear();
         let mut board = serde_json::to_value(&before).unwrap();
+        board.as_object_mut().unwrap().remove("notes").unwrap();
+        for space in board["spaces"].as_array_mut().unwrap() {
+            space.as_object_mut().unwrap().remove("x").unwrap();
+            space.as_object_mut().unwrap().remove("y").unwrap();
+        }
         for item in board["actionItems"].as_array_mut().unwrap() {
             item.as_object_mut().unwrap().remove("labels").unwrap();
         }

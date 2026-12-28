@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Workspace } from "../types";
+import type { ActionItem, Area, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Workspace } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -11,15 +11,17 @@ const invoke = <T,>(command: string, args?: Record<string, unknown>) => invokeAn
 
 /** Rows as the backend has them: ids are numbers there, and text here. */
 interface Rows {
-  spaces: { id: number; name: string; question: string; color: string }[];
+  spaces: { id: number; name: string; question: string; color: string; x: number | null; y: number | null }[];
   groups: { id: number; spaceId: number; name: string; icon: string; color: string }[];
   tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string; schedule: Schedule | null; disabled: boolean }[];
   runs: (Omit<Run, "id" | "taskId" | "suggestions"> & { id: number; taskId: number; suggestions: (Omit<Suggestion, "id"> & { id: number })[] })[];
   actionItems: (Omit<ActionItem, "id" | "suggestionId"> & { id: number; suggestionId: number | null })[];
+  notes: { id: number; text: string; color: string; x: number; y: number }[];
   settings: Settings;
 }
 
 const toSpace = (row: Rows["spaces"][number]): Space => ({ ...row, id: String(row.id), color: asColor(row.color) });
+const toNote = ({ id, text, color, x, y }: Rows["notes"][number]): Note => ({ id: String(id), text, color: asColor(color), x, y });
 const toArea = (row: Rows["groups"][number]): Area => ({ id: String(row.id), spaceId: String(row.spaceId), name: row.name, icon: asIcon(row.icon), color: asColor(row.color) });
 const toTask = (row: Rows["tasks"][number]): Task => ({
   id: String(row.id),
@@ -73,6 +75,7 @@ export interface Board {
   /** The latest first. */
   runs: Run[];
   actionItems: ActionItem[];
+  notes: Note[];
   settings: Settings;
 }
 
@@ -109,13 +112,26 @@ export const api = {
   },
 
   loadBoard: async (of = workspace): Promise<Board> => {
-    if (!isTauri) return { spaces: mock.spaces, areas: mock.areas, tasks: mock.tasks, runs: mock.runs, actionItems: mock.actionItems, settings: mock.settings };
+    if (!isTauri) return { spaces: mock.spaces, areas: mock.areas, tasks: mock.tasks, runs: mock.runs, actionItems: mock.actionItems, notes: [], settings: mock.settings };
     const rows = await invoke<Rows>("load_board", { workspace: Number(of) });
-    return { spaces: rows.spaces.map(toSpace), areas: rows.groups.map(toArea), tasks: rows.tasks.map(toTask), runs: rows.runs.map(toRun), actionItems: rows.actionItems.map(toActionItem), settings: rows.settings };
+    return { spaces: rows.spaces.map(toSpace), areas: rows.groups.map(toArea), tasks: rows.tasks.map(toTask), runs: rows.runs.map(toRun), actionItems: rows.actionItems.map(toActionItem), notes: rows.notes.map(toNote), settings: rows.settings };
   },
 
-  saveSpace: async (id: string | null, { name, question, color }: Omit<Space, "id">): Promise<Space> =>
-    isTauri ? toSpace(await invoke("save_space", { id: num(id), name, question, color })) : { id: mockId(id), name, question, color },
+  /** Where it is stays as it is: see `arrange`. */
+  saveSpace: async (id: string | null, { name, question, color }: Pick<Space, "name" | "question" | "color">): Promise<Space> =>
+    isTauri ? toSpace(await invoke("save_space", { id: num(id), name, question, color })) : { id: mockId(id), name, question, color, x: null, y: null },
+
+  /** Puts problem spaces and notes somewhere on the board. */
+  arrange: async (spaces: Position[], notes: Position[]): Promise<void> => {
+    const rows = (all: Position[]) => all.map((p) => ({ ...p, id: num(p.id) }));
+    if (isTauri) await invoke("arrange", { spaces: rows(spaces), notes: rows(notes) });
+  },
+
+  /** One that's there already stays where it is: see `arrange`. */
+  saveNote: async (id: string | null, { text, color, x, y }: Omit<Note, "id">): Promise<Note> =>
+    isTauri ? toNote(await invoke("save_note", { id: num(id), text, color, x, y })) : { id: mockId(id), text, color, x, y },
+
+  deleteNote: async (id: string): Promise<void> => (isTauri ? invoke("delete_note", { id: num(id) }) : undefined),
 
   /** Deletes its groups and tasks too. */
   deleteSpace: async (id: string): Promise<void> => (isTauri ? invoke("delete_space", { id: num(id) }) : undefined),

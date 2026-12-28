@@ -30,6 +30,29 @@ pub struct Space {
     pub question: String,
     /// One of the colors the board offers, by name, as a group's icon is too.
     pub color: String,
+    /// Where on the board you put it. Until you do, the board lays it out itself.
+    pub x: Option<i64>,
+    pub y: Option<i64>,
+}
+
+/// Text put anywhere on the board, which belongs to nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: i64,
+    pub text: String,
+    pub color: String,
+    pub x: i64,
+    pub y: i64,
+    pub created_at: i64,
+}
+
+/// Where a problem space or a note goes on the board.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Position {
+    pub id: i64,
+    pub x: i64,
+    pub y: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -150,11 +173,16 @@ pub struct Board {
     /// The latest first.
     pub runs: Vec<Run>,
     pub action_items: Vec<ActionItem>,
+    pub notes: Vec<Note>,
     pub settings: crate::due::Settings,
 }
 
 fn space_from_row(row: &Row) -> rusqlite::Result<Space> {
-    Ok(Space { id: row.get("id")?, name: row.get("name")?, question: row.get("question")?, color: row.get("color")? })
+    Ok(Space { id: row.get("id")?, name: row.get("name")?, question: row.get("question")?, color: row.get("color")?, x: row.get("x")?, y: row.get("y")? })
+}
+
+pub(crate) fn note_from_row(row: &Row) -> rusqlite::Result<Note> {
+    Ok(Note { id: row.get("id")?, text: row.get("text")?, color: row.get("color")?, x: row.get("x")?, y: row.get("y")?, created_at: row.get("created_at")? })
 }
 
 fn group_from_row(row: &Row) -> rusqlite::Result<Group> {
@@ -264,7 +292,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 11] = [
+const UPGRADES: [&str; 12] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -296,6 +324,16 @@ const UPGRADES: [&str; 11] = [
     "ALTER TABLE tasks ADD COLUMN schedule TEXT;
     ALTER TABLE tasks ADD COLUMN scheduled_at INTEGER;",
     "ALTER TABLE tasks ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE spaces ADD COLUMN x INTEGER;
+    ALTER TABLE spaces ADD COLUMN y INTEGER;
+    CREATE TABLE notes (
+        id INTEGER PRIMARY KEY,
+        text TEXT NOT NULL,
+        color TEXT NOT NULL,
+        x INTEGER NOT NULL,
+        y INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -452,6 +490,7 @@ impl Store {
             spaces: all(&self.conn, "spaces", "id", space_from_row)?,
             groups: all(&self.conn, "task_groups", "position, id", group_from_row)?,
             tasks: all(&self.conn, "tasks", "id", task_from_row)?,
+            notes: all(&self.conn, "notes", "id", note_from_row)?,
             settings: self.settings()?,
         })
     }
@@ -472,6 +511,36 @@ impl Store {
             ),
         };
         sql(saved.optional())?.ok_or_else(|| "That problem space is gone".into())
+    }
+
+    /// Puts problem spaces and notes somewhere on the board: all of them, or none. What's gone is skipped.
+    pub fn arrange(&self, spaces: &[Position], notes: &[Position]) -> Result<()> {
+        let tx = sql(self.conn.unchecked_transaction())?;
+        for (table, positions) in [("spaces", spaces), ("notes", notes)] {
+            for to in positions {
+                sql(tx.execute(&format!("UPDATE {table} SET x = ?2, y = ?3 WHERE id = ?1"), [to.id, to.x, to.y]))?;
+            }
+        }
+        sql(tx.commit())
+    }
+
+    /// Creates a note at `x`, `y`, or changes the one with `id` (which stays where it is: see `arrange`).
+    /// It can be empty, as it is until something is written in it.
+    pub fn save_note(&self, id: Option<i64>, text: &str, color: &str, x: i64, y: i64) -> Result<Note> {
+        let text = text.trim();
+        let saved = match id {
+            Some(id) => self.conn.query_row("UPDATE notes SET text = ?2, color = ?3 WHERE id = ?1 RETURNING *", params![id, text, color], note_from_row),
+            None => self.conn.query_row(
+                "INSERT INTO notes (text, color, x, y, created_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *",
+                params![text, color, x, y, now_ms()],
+                note_from_row,
+            ),
+        };
+        sql(saved.optional())?.ok_or_else(|| "That note is gone".into())
+    }
+
+    pub fn delete_note(&self, id: i64) -> Result<()> {
+        sql(self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])).map(|_| ())
     }
 
     /// Creates a group in `space_id`, after the others there, or changes the one with `id` (which stays in its space).
@@ -807,6 +876,21 @@ pub async fn delete_space(workspace: i64, id: i64) -> Result<()> {
 }
 
 #[tauri::command]
+pub async fn arrange(workspace: i64, spaces: Vec<Position>, notes: Vec<Position>) -> Result<()> {
+    with_store(workspace, move |s| s.arrange(&spaces, &notes)).await
+}
+
+#[tauri::command]
+pub async fn save_note(workspace: i64, id: Option<i64>, text: String, color: String, x: i64, y: i64) -> Result<Note> {
+    with_store(workspace, move |s| s.save_note(id, &text, &color, x, y)).await
+}
+
+#[tauri::command]
+pub async fn delete_note(workspace: i64, id: i64) -> Result<()> {
+    with_store(workspace, move |s| s.delete_note(id)).await
+}
+
+#[tauri::command]
 pub async fn save_group(workspace: i64, id: Option<i64>, space_id: i64, name: String, icon: String, color: String) -> Result<Group> {
     with_store(workspace, move |s| s.save_group(id, space_id, &name, &icon, &color)).await
 }
@@ -924,6 +1008,26 @@ mod tests {
     }
 
     #[test]
+    fn what_is_put_somewhere_stays_there() {
+        let (dir, store) = fixture("arranges");
+        let (a, b) = (store.save_space(None, "A", "", "gray").unwrap(), store.save_space(None, "B", "", "gray").unwrap());
+        assert_eq!((a.x, a.y), (None, None));
+        let note = store.save_note(None, "", "amber", 5, -6).unwrap();
+        store.arrange(&[Position { id: a.id, x: -40, y: 80 }], &[Position { id: note.id, x: 7, y: 8 }, Position { id: 999, x: 0, y: 0 }]).unwrap();
+        // Writing in them doesn't move them.
+        store.save_space(Some(a.id), "A!", "", "blue").unwrap();
+        store.save_note(Some(note.id), " Look here ", "pink", 0, 0).unwrap();
+        let board = store.board().unwrap();
+        assert_eq!((board.spaces[0].x, board.spaces[0].y, board.spaces[1].x), (Some(-40), Some(80), b.x));
+        let saved = &board.notes[0];
+        assert_eq!((saved.text.as_str(), saved.color.as_str(), saved.x, saved.y), ("Look here", "pink", 7, 8));
+        store.delete_note(note.id).unwrap();
+        assert!(store.board().unwrap().notes.is_empty());
+        assert!(store.save_note(Some(note.id), "x", "pink", 0, 0).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn refuses_empty_names_and_groups_of_another_space() {
         let (dir, store) = fixture("refuses");
         assert!(store.save_space(None, "  ", "", "gray").is_err());
@@ -962,7 +1066,7 @@ mod tests {
             thread.join().unwrap().unwrap();
         }
         let board = Store::open_at(&path).unwrap().board().unwrap();
-        assert_eq!(board.spaces, [Space { id: 1, name: "Activation".into(), question: "Why?".into(), color: "gray".into() }]);
+        assert_eq!(board.spaces, [Space { id: 1, name: "Activation".into(), question: "Why?".into(), color: "gray".into(), x: None, y: None }]);
         assert_eq!(board.groups, [Group { id: 1, space_id: 1, name: "Sessions".into(), icon: "layers".into(), color: "gray".into() }]);
         assert_eq!((board.tasks.len(), board.tasks[0].group_id, board.tasks[0].notes.as_str(), board.tasks[0].agent_prompt.as_str()), (1, Some(1), "Ten", ""));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1005,7 +1109,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);

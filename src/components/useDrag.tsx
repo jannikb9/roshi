@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { cn } from "../lib/utils";
 
 /** How far the pointer goes before a press is a drag and no longer a click. */
-const DRAG_FROM = 5;
+export const DRAG_FROM = 5;
 
 /**
  * Lets what gets the `handlers` be dragged over the board. `at` is the place at a point of the

@@ -1,13 +1,16 @@
 import { ChevronRight, CirclePause, Clock, LayersPlus, ListPlus, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { boardPoint, pushes, spaceBoxes, under, type Box } from "../lib/layout";
+import { movedBy, startMove } from "../lib/move";
 import { cn, plural } from "../lib/utils";
 import { focusedSpace, laneItems, useStore, type Slot } from "../store";
-import type { Area, Space } from "../types";
+import type { Area, Note as NoteType, Space } from "../types";
 import { Card } from "./Card";
 import { useCreateOnRightClick } from "./CreateMenu";
 import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, LookPicker, MenuLine } from "./LookMenu";
 import { firstLine, Markdown } from "./Markdown";
+import { Note } from "./Note";
 import { Column, NoGroupStrip, TaskCard } from "./TaskCard";
 import { Button, GroupIcon, IconButton, RunnerIcon, runnerName } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
@@ -98,21 +101,41 @@ function useView() {
   return { view, fly, pan, zoomAt, flyZoom };
 }
 
+/** How far down each problem space and note is pushed by those that have grown since they were put where they are. */
+function usePushes(spaces: Space[]) {
+  const [sizes, setSizes] = useState<Record<string, Pick<Box, "width" | "height">>>({});
+  const ids = spaces.map((space) => space.id).join(" ");
+  useLayoutEffect(() => {
+    const measure = () => setSizes(Object.fromEntries(spaceBoxes().map(({ id, width, height }) => [id, { width, height }])));
+    measure();
+    const observer = new ResizeObserver(measure);
+    document.querySelectorAll("[data-world] section").forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [ids]);
+  return useMemo(() => {
+    const boxes = spaces.flatMap(({ id, x, y }) => (x !== null && y !== null && sizes[id] ? { id, x, y, ...sizes[id] } : []));
+    const down = pushes(boxes);
+    return { ofSpace: (space: Space) => down.get(space.id) ?? 0, ofNote: (note: NoteType) => down.get(under(note, boxes) ?? "") ?? 0 };
+  }, [spaces, sizes]);
+}
+
 /**
  * An endless canvas, as in Figma: every problem space is a section on it, as large as what was
  * found there. Scroll pans, pinch or ⌘-scroll zooms, dragging the background pans. Focusing a
- * space or an item (by click or shortcut) flies there.
+ * space or an item (by click or shortcut) flies there. Problem spaces are laid out in rows until one
+ * or a note is put somewhere; from then on each stays where it is. Notes float over them.
  */
 export function Board() {
   const viewport = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const { view, fly, pan, zoomAt, flyZoom } = useView();
   const spaces = useStore((s) => s.spaces);
+  const notes = useStore((s) => s.notes);
   const focus = useStore((s) => s.focus);
   const flight = useStore((s) => s.flight);
   const inFocus = useStore(focusedSpace);
   const createSpace = useStore((s) => s.createSpace);
-  const rightClick = useCreateOnRightClick();
+  const rightClick = useCreateOnRightClick((x, y) => boardPoint(world.current!, x, y));
   const editing = useStore((s) => s.editing);
   const loadError = useStore((s) => s.loadError);
   const loaded = useStore((s) => s.flight > 0);
@@ -156,7 +179,7 @@ export function Board() {
       const section = document.getElementById(`space-${focusId}`);
       if (section) flyTo([section], 1, 64);
     } else {
-      flyTo([...world.current!.querySelectorAll("section")], 0.9, 64);
+      flyTo([...world.current!.querySelectorAll("section, [data-note]")], 0.9, 64);
     }
   }, [focus.type, focusId, flight, resized, flyTo]);
 
@@ -167,15 +190,15 @@ export function Board() {
     const field = editingKey && world.current!.querySelector("[data-editing]");
     if (!field) return;
     const target = field.closest("[data-editor]") ?? field;
-    const section = field.closest("section")!;
+    const section = field.closest("section");
     const vp = viewport.current!;
     const frame = vp.getBoundingClientRect();
     const box = target.getBoundingClientRect();
     const inView = box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
     const readable = world.current!.getBoundingClientRect().width / world.current!.offsetWidth >= READABLE_ZOOM;
     // A new one made its problem space larger.
-    if (inView && readable && !useStore.getState().editing?.fresh) return;
-    const fits = Math.min((vp.clientWidth - 128) / section.offsetWidth, (vp.clientHeight - 128) / section.offsetHeight) >= READABLE_ZOOM;
+    if (inView && readable && !(section && useStore.getState().editing?.fresh)) return;
+    const fits = section && Math.min((vp.clientWidth - 128) / section.offsetWidth, (vp.clientHeight - 128) / section.offsetHeight) >= READABLE_ZOOM;
     if (fits) flyTo([section], 1, 64);
     else if (!inView || !readable) flyTo([target], 1, 80);
   }, [editingKey, flyTo]);
@@ -216,6 +239,7 @@ export function Board() {
   let pitch = 24 * view.k;
   while (pitch < 16) pitch *= 2;
 
+  const push = usePushes(spaces);
   return (
     <div
       ref={viewport}
@@ -232,24 +256,28 @@ export function Board() {
     >
       <div
         ref={world}
+        data-world
         className="absolute top-0 left-0 w-[1960px] origin-top-left will-change-transform"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, "--k": view.k } as CSSProperties}
       >
-        {/* Wraps like text: spaces fill a row, then the next. Each is as tall as its longest lane. */}
+        {/* Wraps like text: spaces fill a row, then the next. Each is as tall as its longest lane. Those put somewhere take no part in it. */}
         <div className="flex w-fit max-w-full flex-wrap items-start gap-x-16 gap-y-24 p-10 pt-20">
           {spaces.map((space, index) => (
-            <Section key={space.id} space={space} index={index} dimmed={inFocus !== null && inFocus !== space.id} />
+            <Section key={space.id} space={space} index={index} push={push.ofSpace(space)} dimmed={inFocus !== null && inFocus !== space.id} />
           ))}
         </div>
+        {notes.map((note) => (
+          <Note key={note.id} note={note} push={push.ofNote(note)} />
+        ))}
       </div>
 
       {rightClick.menu}
 
-      {(loadError || (loaded && !spaces.length)) && (
-        <div data-controls className="absolute inset-0 grid place-content-center justify-items-center gap-3 text-center">
+      {(loadError || (loaded && !spaces.length && !notes.length)) && (
+        <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-3 text-center">
           <p className={cn("max-w-80 text-[13px]", loadError ? "text-del" : "text-fg-subtle")}>{loadError ?? "A problem space holds the routines about one question. Create the first to start the board."}</p>
           {!loadError && (
-            <Button variant="primary" onClick={() => void createSpace()}>
+            <Button data-controls variant="primary" className="pointer-events-auto" onClick={() => void createSpace()}>
               New problem space
             </Button>
           )}
@@ -281,13 +309,14 @@ export function Board() {
 }
 
 /** A problem space: a labelled frame with its tasks in no group, then a lane per area. Kept as it is while the board moves. */
-const Section = memo(function Section({ space, index, dimmed }: { space: Space; index: number; dimmed: boolean }) {
+const Section = memo(function Section({ space, index, push, dimmed }: { space: Space; index: number; push: number; dimmed: boolean }) {
   const areas = useStore((s) => s.areas);
   const items = useStore((s) => s.items);
   const tasks = useStore((s) => s.tasks);
   const focused = useStore((s) => s.focus.type === "space" && s.focus.id === space.id);
   const createTask = useStore((s) => s.createTask);
   const createArea = useStore((s) => s.createArea);
+  const moving = useStore((s) => (s.moving?.space === space.id ? s.moving : null));
   const mine = tasks.filter((t) => t.spaceId === space.id);
   const ungrouped = mine.filter((t) => !t.areaId);
   const lanes = areas.filter((a) => a.spaceId === space.id);
@@ -300,10 +329,13 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
       data-space={space.id}
       data-look={space.color}
       className={cn(
-        "relative rounded-2xl border bg-bg-raised transition-[opacity,border-color] duration-300",
+        "rounded-2xl border bg-bg-raised transition-[opacity,border-color] duration-300",
+        space.x === null ? "relative" : "absolute w-max",
+        moving && "z-20 shadow-lg shadow-black/30",
         focused ? "border-look-focus" : "border-look-border",
-        dimmed && "opacity-35",
+        dimmed && !moving && "opacity-35",
       )}
+      style={{ ...(space.x !== null && { left: space.x, top: space.y! + push }), ...movedBy(moving) }}
     >
       <SpaceLabel space={space} index={index} focused={focused} groups={lanes.length} tasks={mine.length}>
         {open.length === 0 ? plural(mine.length, "routine") : `${plural(problems, "problem")} · ${plural(open.length - problems, "finding")}`}
@@ -348,6 +380,7 @@ const Section = memo(function Section({ space, index, dimmed }: { space: Space; 
 /**
  * A problem space's number, name and count. It keeps its size on screen however far out the board is
  * zoomed, as Figma's do. The number opens its color; the name flies there, and once there is written in.
+ * Dragging any of it moves the problem space.
  */
 function SpaceLabel({ space, index, focused, groups, tasks, children }: { space: Space; index: number; focused: boolean; groups: number; tasks: number; children: string }) {
   const focusSpace = useStore((s) => s.focusSpace);
@@ -358,7 +391,7 @@ function SpaceLabel({ space, index, focused, groups, tasks, children }: { space:
   const name = "text-[16px] leading-6 font-semibold";
   const inIt = [groups > 0 && plural(groups, "group"), tasks > 0 && plural(tasks, "routine")].filter(Boolean).join(" and ");
   return (
-    <div className="absolute bottom-full left-0 mb-2 flex origin-bottom-left items-center gap-1 whitespace-nowrap" style={{ transform: "scale(max(1, calc(0.8 / var(--k))))" }}>
+    <div data-card onPointerDown={(e) => startMove(e, { space: space.id })} className="absolute bottom-full left-0 mb-2 flex origin-bottom-left items-center gap-1 whitespace-nowrap" style={{ transform: "scale(max(1, calc(0.8 / var(--k))))" }}>
       <BoardMenu
         label={`Color of ${space.name}`}
         trigger={index + 1}
@@ -390,7 +423,7 @@ function SpaceLabel({ space, index, focused, groups, tasks, children }: { space:
         <button
           type="button"
           data-card
-          title={focused ? "Rename" : undefined}
+          title={focused ? "Click to rename, drag to move" : "Drag to move"}
           onClick={() => (focused ? edit({ type: "space", id: space.id, field: "name" }) : focusSpace(space.id))}
           className={cn(name, "rounded-md px-1 hover:bg-bg-hover", focused ? "cursor-text text-look-focus" : "text-fg")}
         >
@@ -404,7 +437,8 @@ function SpaceLabel({ space, index, focused, groups, tasks, children }: { space:
 
 /**
  * What a problem space is about, and what adds to it. The description is its first line until it's
- * opened; one that fits on that line has nothing to open. Clicking the text writes in it.
+ * opened; one that fits on that line has nothing to open. Clicking the text writes in it, and dragging
+ * that line moves the problem space, as its label does.
  */
 function Description({ space }: { space: Space }) {
   const edit = useStore((s) => s.edit);
@@ -430,7 +464,7 @@ function Description({ space }: { space: Space }) {
   // None of it takes part in how wide the section is: long descriptions wrap over its lanes.
   return (
     <div className="rounded-t-[15px] border-b border-border-subtle bg-look-wash text-[12px] leading-[18px] text-fg-subtle">
-      <div className="flex items-start gap-0.5 py-1.5 pr-2.5 pl-4">
+      <div data-card onPointerDown={(e) => startMove(e, { space: space.id })} className="flex items-start gap-0.5 py-1.5 pr-2.5 pl-4">
         {editing ? (
           <Editable
             label="Description"

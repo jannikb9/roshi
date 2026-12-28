@@ -12,10 +12,10 @@ const HOUR = 60 * MIN;
 const start = Date.now();
 
 export const spaces: Space[] = [
-  { id: "checkout", name: "Checkout", question: "Why do shoppers leave with a full cart?", color: "blue" },
-  { id: "accounts", name: "Creating an account", question: "What happens between signing up and a first order?", color: "purple" },
-  { id: "returns", name: "Returns", question: "Can people send something back without help?", color: "amber" },
-  { id: "search", name: "Search", question: "Do shoppers find what they came for?", color: "gray" },
+  { id: "checkout", name: "Checkout", question: "Why do shoppers leave with a full cart?", color: "blue", x: null, y: null },
+  { id: "accounts", name: "Creating an account", question: "What happens between signing up and a first order?", color: "purple", x: null, y: null },
+  { id: "returns", name: "Returns", question: "Can people send something back without help?", color: "amber", x: null, y: null },
+  { id: "search", name: "Search", question: "Do shoppers find what they came for?", color: "gray", x: null, y: null },
 ];
 
 const sources = {
@@ -542,7 +542,7 @@ let saved: (Saved & { id: string; automatic: boolean })[] = [];
 let picked: Saved | null = null;
 let savedCount = 0;
 
-const copy = ({ spaces, areas, tasks, runs, actionItems, settings }: Board): Board => structuredClone({ spaces, areas, tasks, runs, actionItems, settings });
+const copy = ({ spaces, areas, tasks, runs, actionItems, notes, settings }: Board): Board => structuredClone({ spaces, areas, tasks, runs, actionItems, notes, settings });
 const counts = (b: Board): Counts => ({
   spaces: b.spaces.length,
   groups: b.areas.length,
@@ -550,6 +550,7 @@ const counts = (b: Board): Counts => ({
   runs: b.runs.length,
   artifacts: b.runs.reduce((n, r) => n + r.artifacts.length, 0),
   actionItems: b.actionItems.length,
+  notes: b.notes.length,
 });
 
 /** The board once `next` replaced it: runs in progress stay if their tasks do. */
@@ -611,7 +612,7 @@ export async function pickBoard(): Promise<PickedBoard | null> {
   try {
     const { app, savedAt, board } = JSON.parse(text);
     if (app !== "roshi-sample") throw "";
-    picked = { name: file.name.replace(/\.roshi$/, ""), savedAt, board };
+    picked = { name: file.name.replace(/\.roshi$/, ""), savedAt, board: { notes: [], ...board } };
   } catch {
     throw `“${file.name}” isn't a board that this sample exported.`;
   }
@@ -638,13 +639,13 @@ let names = [
   { id: "2", name: "Mobile app" },
 ];
 let named = names.length;
-const empty = (): Closed => ({ board: { spaces: [], areas: [], tasks: [], runs: [], actionItems: [], items: [], settings: { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0, agent: null } }, dueOrder: "smart", arranged: [], saved: [] });
+const empty = (): Closed => ({ board: { spaces: [], areas: [], tasks: [], runs: [], actionItems: [], notes: [], items: [], settings: { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0, agent: null } }, dueOrder: "smart", arranged: [], saved: [] });
 const closed: Record<string, Closed> = {
   2: {
     ...empty(),
     board: {
       ...empty().board,
-      spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green" }],
+      spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green", x: null, y: null }],
       tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", schedule: null, disabled: false, status: "new", done: 0, total: 0, unit: "", emits: [] })),
       runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
       settings: { runLimit: 2, runExpiryMinutes: 240, queueGapMinutes: 0, agent: { pace: "once a day", connectedAt: start - DAY } },
@@ -682,8 +683,8 @@ export function deleteWorkspace(id: string) {
   delete closed[id];
 }
 
-export function openWorkspace(from: string, to: string, { spaces, areas, tasks, runs, actionItems, items, settings: s }: Sample): Sample {
-  closed[from] = { board: { spaces, areas, tasks, runs, actionItems, items, settings: { ...s } }, dueOrder, arranged, saved };
+export function openWorkspace(from: string, to: string, { spaces, areas, tasks, runs, actionItems, notes, items, settings: s }: Sample): Sample {
+  closed[from] = { board: { spaces, areas, tasks, runs, actionItems, notes, items, settings: { ...s } }, dueOrder, arranged, saved };
   const next = closed[to] ?? empty();
   delete closed[to];
   ({ dueOrder, arranged, saved } = next);
