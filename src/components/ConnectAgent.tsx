@@ -91,12 +91,12 @@ function ConnectAgent() {
   return (
     <Sheet open onClose={close} title={known ? `Change how often your agent works in “${workspace.name}”` : `Connect agent to “${workspace.name}”`} className="flex max-h-[85vh] w-[600px] max-w-[calc(100vw-32px)] flex-col">
       <p className="mt-0.5 max-w-[62ch] pr-6 text-[12px] leading-[18px] text-fg-subtle">
-        Paste this prompt into a Claude Code session in the Claude app. {known ? `It changes the schedule there is, which does a routine ${known.pace}.` : "It schedules an agent that does the next routine in this workspace's queue each time it runs."}
+        Paste this prompt into a Claude Code session in the Claude app. {known ? `It changes the schedule there is, which looks for a routine ${known.pace}.` : "It schedules an agent that does this workspace's next routine each time it runs: one whose scheduled time has come, or else the next in the queue."}
       </p>
 
       <div className="mt-5 flex items-baseline justify-between">
         <label htmlFor="pace" className="text-[13px] text-fg-muted">
-          Do a routine
+          Look for a routine
         </label>
         <output htmlFor="pace" className="text-[20px] leading-7 font-semibold text-fg">
           {pace.name}
@@ -124,7 +124,7 @@ function ConnectAgent() {
         )}
       </div>
       <p className="mt-2 text-[12px] leading-[18px] text-fg-subtle">
-        {pace.means}. Agents pause at {runLimit} open {runLimit === 1 ? "run" : "runs"} until you review one.
+        {pace.means}. The queue pauses at {runLimit} open {runLimit === 1 ? "run" : "runs"} until you review one. Routines on a schedule start the first time the agent looks after they're due, one each time.
       </p>
 
       <pre
@@ -142,7 +142,7 @@ function ConnectAgent() {
         <p role="status" className="flex-1 text-[12px] leading-[18px] text-fg-subtle">
           {done ? (
             <span className="text-add">
-              Connected. Your agent does a routine {done.pace}. You can change that in Settings.
+              Connected. Your agent looks for a routine {done.pace}. You can change that in Settings.
             </span>
           ) : copied === "yes" ? (
             "Now paste it in Claude. Roshi shows here when the agent is scheduled."

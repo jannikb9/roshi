@@ -63,6 +63,8 @@ export interface Task {
   notes?: string;
   /** How an agent does it. The board only says whether there is one: it's read and written in its own dialog. */
   agentPrompt?: string;
+  /** When it's due, or `null` while it's in the queue instead. */
+  schedule: Schedule | null;
   /** Who runs it. Only sample tasks have one: how tasks run isn't decided yet. */
   runner?: Runner;
   /** `new` is all a task you create can be so far; the others are the sample's. */
@@ -72,6 +74,14 @@ export interface Task {
   /** What `done` and `total` count: "sessions", "charts", "flows". */
   unit: string;
   emits: Emit[];
+}
+
+/** Times of its own that a task is due at, on this Mac's clock. */
+export interface Schedule {
+  /** 1 to 7, from Monday to Sunday, in order. */
+  days: number[];
+  /** As in "09:00", in order. */
+  times: string[];
 }
 
 /** One time an agent did a task. */
@@ -234,6 +244,8 @@ export interface Settings {
   runLimit: number;
   /** After how long a run in progress expires, and its task is due again. */
   runExpiryMinutes: number;
+  /** How long after a routine of the queue started the next one may, or 0 for whenever an agent asks. */
+  queueGapMinutes: number;
   /** The agent that's scheduled to do tasks by itself, or `null` for none. Nothing until it's read. */
   agent?: ScheduledAgent | null;
 }
@@ -245,13 +257,25 @@ export interface ScheduledAgent {
   connectedAt: number;
 }
 
+/** A task with times of its own, and no run in progress. */
+export interface ScheduledTask extends DueTask {
+  /** Whether its time has come, and no run started since. */
+  due: boolean;
+  /** The time that has come, or else the next one. */
+  at: number;
+}
+
 export interface Due {
+  /** Those with an agent prompt and a schedule. The due ones come first, and all of them by their time. */
+  scheduled: ScheduledTask[];
+  /** Until when agents get nothing from the queue, if one of its tasks started too recently. */
+  pausedUntil: number | null;
   order: DueOrder;
   /** How many of `tasks` are due: as many as more runs may be open. The others wait. */
   slots: number;
-  /** The runs in progress and those to review. */
+  /** The runs in progress and those to review, without those of tasks with a schedule. */
   open: number;
-  /** Those with an agent prompt and no open run, the next first. */
+  /** Those with an agent prompt, no schedule and no open run, the next first. */
   tasks: DueTask[];
 }
 

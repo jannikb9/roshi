@@ -10,6 +10,7 @@ import { DueTasks } from "./components/DueTasks";
 import { Inspector } from "./components/Inspector";
 import { Revisions } from "./components/Revisions";
 import { RunHistory } from "./components/RunHistory";
+import { ScheduleDialog } from "./components/Schedule";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -54,6 +55,7 @@ export default function App() {
       </div>
       <ShortcutsDialog />
       <AgentPromptDialog />
+      <ScheduleDialog />
       <ConnectAgentDialog />
       <RunHistory />
       <Settings />
@@ -107,17 +109,17 @@ function useAgentChanges() {
   }, []);
 }
 
-/** In place of any other dialog, unless an agent prompt is being written. */
+/** In place of any other dialog, unless an agent prompt is being written or a schedule picked. */
 function openSettings() {
   const s = useStore.getState();
-  if (s.promptOf || s.revisions || s.switching) return;
+  if (s.promptOf || s.scheduleOf || s.revisions || s.switching) return;
   s.set({ workspacesOpen: false, settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: false, history: null });
 }
 
 /** As `openSettings`. One that's open already stays: it may be asking or at work. */
 function openRevisions(which: "save" | "list") {
   const s = useStore.getState();
-  if (s.promptOf || s.revisions || s.switching) return;
+  if (s.promptOf || s.scheduleOf || s.revisions || s.switching) return;
   s.set({ workspacesOpen: false, revisions: which, settingsOf: null, shortcutsOpen: false, connectOpen: false, history: null });
 }
 
@@ -135,7 +137,7 @@ function useShortcuts() {
         e.preventDefault();
         return openRevisions(e.shiftKey ? "list" : "save");
       }
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.switching || s.shortcutsOpen || s.connectOpen || s.promptOf || s.history || s.settingsOf || s.revisions) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.switching || s.shortcutsOpen || s.connectOpen || s.promptOf || s.scheduleOf || s.history || s.settingsOf || s.revisions) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;

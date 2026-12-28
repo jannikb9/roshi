@@ -257,7 +257,7 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
       ) : (
         <div ref={scroller} onScroll={onScroll} className="selectable min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px] leading-5 text-fg-muted">
           {state === "expired" ? (
-            <span className="text-fg-subtle">It wasn't handed in within {expiryText(expiry)}, so it expired and its routine is back in the queue. The agent can still hand it in.</span>
+            <span className="text-fg-subtle">It wasn't handed in within {expiryText(expiry)}, so it expired and its routine is due again. The agent can still hand it in.</span>
           ) : run.completedAt === null ? (
             <span className="text-fg-subtle">The result is here once the run is completed.</span>
           ) : (

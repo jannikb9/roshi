@@ -1,5 +1,6 @@
-import { Bot, CircleDashed, Clock, Ellipsis, History, ListTodo } from "lucide-react";
+import { Bot, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
+import { scheduleText } from "../lib/schedule";
 import { cn, runState } from "../lib/utils";
 import { useStore, type Place } from "../store";
 import type { Task } from "../types";
@@ -72,6 +73,7 @@ export function TaskCard({ task }: { task: Task }) {
     if (endsDrag(e)) return;
     const on = clicked(e);
     if (on.closest("[data-prompt]")) return set({ promptOf: task.id });
+    if (on.closest("[data-schedule]")) return set({ scheduleOf: task.id });
     const run = on.closest<HTMLElement>("[data-run]")?.dataset.run;
     if (run) return showDue({ runId: run });
     if (on.closest("[data-due]")) return showDue({ taskId: task.id });
@@ -131,6 +133,11 @@ function TaskText({ task }: { task: Task }) {
               </span>
             )
           )}
+          {task.schedule && (
+            <span data-schedule className={cn(marker, "text-fg-subtle")}>
+              <CalendarClock className="size-3.5" /> {scheduleText(task.schedule)}
+            </span>
+          )}
           {todo.length > 0 && (
             <span data-todo={todo[0].id} className={cn(marker, "text-fg-subtle")}>
               <ListTodo className="size-3.5" /> {todo.length} to do
@@ -172,7 +179,7 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
   );
 }
 
-/** What a task can have done to it besides writing in it: its agent prompt, its history, the other way to move it, and deleting it. */
+/** What a task can have done to it besides writing in it: its agent prompt, its schedule, its history, the other way to move it, and deleting it. */
 function TaskMenu({ task }: { task: Task }) {
   const areas = useStore((s) => s.areas);
   const update = useStore((s) => s.updateTask);
@@ -204,6 +211,17 @@ function TaskMenu({ task }: { task: Task }) {
             >
               <Bot className="size-3.5" />
               {task.agentPrompt ? "Edit agent prompt" : "Add agent prompt"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                set({ scheduleOf: task.id });
+              }}
+              className={item}
+            >
+              <CalendarClock className="size-3.5" />
+              {task.schedule ? "Change schedule" : "Set a schedule"}
             </button>
             <button
               type="button"

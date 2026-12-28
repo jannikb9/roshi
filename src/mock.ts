@@ -2,6 +2,7 @@
  * Sample data for a plain browser: an invented online shop's board as it might look mid-week, and what the running and waiting
  * tasks will report as they go (see `tick` in store.ts). Nothing here is measured.
  */
+import { timesAround } from "./lib/schedule";
 import { runState } from "./lib/utils";
 import type { Board, Sample } from "./lib/api";
 import type { ActionItem, Area, Counts, Due, DueOrder, PickedBoard, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team, TeamLabel, Workspace } from "./types";
@@ -53,7 +54,7 @@ const task = (
   status: Task["status"],
   [done, total, unit]: [number, number, string],
   emits: Emit[] = [],
-): Omit<Task, "spaceId"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
+): Omit<Task, "spaceId" | "schedule"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
 
 const sampleTasks = [
   // Checkout
@@ -173,11 +174,12 @@ const sampleTasks = [
   task("t14", "search-product", "Search for 9 products by what they look like", "claude", "queued", [0, 9, "searches"]),
 ];
 
-// Two have no agent prompt, so that they're never due.
+// Two have no agent prompt, so that they're never due, and two have a schedule.
 export const tasks: Task[] = sampleTasks.map((task) => ({
   ...task,
   spaceId: areas.find((a) => a.id === task.areaId)!.spaceId,
   agentPrompt: ["t13", "t14"].includes(task.id) ? "" : `Sample prompt: ${task.title.toLowerCase()}.`,
+  schedule: task.id === "t9" ? { days: [7], times: ["09:00"] } : task.id === "t3" ? { days: [1, 2, 3, 4, 5, 6, 7], times: ["08:00", "18:00"] } : null,
 }));
 
 /** The model each runner of the sample uses. */
@@ -463,19 +465,23 @@ export const items: Item[] = seeds.map(({ ago, state, unread, ...seed }) => ({
   thread: [],
 }));
 
-export const settings: Settings = { runLimit: 5, runExpiryMinutes: 240, agent: null };
+export const settings: Settings = { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0, agent: null };
 let dueOrder: DueOrder = "smart";
 /** The due tasks as you arranged them. Those it doesn't have come after. */
 let arranged: string[] = [];
 const DAY = 24 * HOUR;
+/** Since when a task has its schedule, for those that got it here: the times before don't count. */
+const scheduledAt: Record<string, number> = {};
+export const scheduled = (id: string) => void (scheduledAt[id] = Date.now());
 
 /** Roshi's order of what's due, on the sample, as the app has it. */
 export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; actionItems: ActionItem[] }, order = dueOrder): Due {
   dueOrder = order;
   const now = Date.now();
   const isOpen = (r: Run) => ["running", "review"].includes(runState(r, settings.runExpiryMinutes, now));
-  const all = tasks
-    .filter((t) => t.agentPrompt && !runs.some((r) => r.taskId === t.id && isOpen(r)))
+  const timed = new Set(tasks.filter((t) => t.schedule).map((t) => t.id));
+  const ready = tasks
+    .filter((t) => t.agentPrompt && !runs.some((r) => r.taskId === t.id && (t.schedule ? runState(r, settings.runExpiryMinutes, now) === "running" : isOpen(r))))
     .map((t) => {
       const own = runs.filter((r) => r.taskId === t.id);
       const items = actionItems.filter((a) => own.some((r) => r.suggestions.some((s) => s.id === a.suggestionId)));
@@ -490,7 +496,18 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
         position: position < 0 ? Infinity : position,
       };
     });
-  type One = (typeof all)[number];
+  type One = (typeof ready)[number];
+  const all = ready.filter((one) => !timed.has(one.due.taskId));
+  const scheduled = ready
+    .filter((one) => timed.has(one.due.taskId))
+    .map((one) => {
+      const { taskId } = one.due;
+      const { last, next } = timesAround(tasks.find((t) => t.id === taskId)!.schedule!, now);
+      const settled = Math.max(scheduledAt[taskId] ?? 0, ...runs.filter((r) => r.taskId === taskId && r.completedAt !== null).map((r) => r.startedAt));
+      return { ...one.due, due: last > settled, at: last > settled ? last : next };
+    })
+    .sort((a, b) => Number(b.due) - Number(a.due) || a.at - b.at);
+  const queued = runs.filter((r) => !timed.has(r.taskId));
   const ranLongestAgo = (a: One, b: One) => a.neglect[0] - b.neglect[0] || a.neglect[1] - b.neglect[1];
   const by: Record<DueOrder, (a: One, b: One) => number> = {
     smart: (a, b) => b.worth - a.worth,
@@ -500,13 +517,14 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
     "most-run": (a, b) => b.due.runs - a.due.runs || ranLongestAgo(a, b),
   };
   all.sort(by[order]);
-  if (order === "smart" && runs.length % 5 === 4 && all.length) {
+  if (order === "smart" && queued.length % 5 === 4 && all.length) {
     const first = all.reduce((a, b) => (ranLongestAgo(b, a) < 0 ? b : a));
     all.splice(all.indexOf(first), 1);
     all.unshift({ ...first, due: { ...first.due, explores: true } });
   }
-  const open = runs.filter(isOpen).length;
-  return { order, slots: Math.max(0, Math.min(settings.runLimit - open, all.length)), open, tasks: all.map((one) => one.due) };
+  const open = queued.filter(isOpen).length;
+  const until = Math.max(0, ...queued.map((r) => r.startedAt)) + settings.queueGapMinutes * MIN - 5 * MIN;
+  return { scheduled, pausedUntil: settings.queueGapMinutes > 0 && until > now ? until : null, order, slots: Math.max(0, Math.min(settings.runLimit - open, all.length)), open, tasks: all.map((one) => one.due) };
 }
 
 export function arrangeDue(ids: string[]) {
@@ -619,16 +637,16 @@ let names = [
   { id: "2", name: "Mobile app" },
 ];
 let named = names.length;
-const empty = (): Closed => ({ board: { spaces: [], areas: [], tasks: [], runs: [], actionItems: [], items: [], settings: { runLimit: 5, runExpiryMinutes: 240, agent: null } }, dueOrder: "smart", arranged: [], saved: [] });
+const empty = (): Closed => ({ board: { spaces: [], areas: [], tasks: [], runs: [], actionItems: [], items: [], settings: { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0, agent: null } }, dueOrder: "smart", arranged: [], saved: [] });
 const closed: Record<string, Closed> = {
   2: {
     ...empty(),
     board: {
       ...empty().board,
       spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green" }],
-      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", status: "new", done: 0, total: 0, unit: "", emits: [] })),
+      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", schedule: null, status: "new", done: 0, total: 0, unit: "", emits: [] })),
       runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
-      settings: { runLimit: 2, runExpiryMinutes: 240, agent: { pace: "once a day", connectedAt: start - DAY } },
+      settings: { runLimit: 2, runExpiryMinutes: 240, queueGapMinutes: 0, agent: { pace: "once a day", connectedAt: start - DAY } },
     },
   },
 };

@@ -5,8 +5,13 @@
 //! open run isn't due, and only so many runs may be open at once, so that agents don't do more than
 //! you can look at. A run in progress for longer than the expiry is given up on: it no longer holds
 //! up its task, though the agent can still hand it in.
+//!
+//! A task with a schedule isn't in that list (see schedule.rs). Once its time has come it goes before
+//! the list, however many runs are open, and its own don't count: you said when you want it. Only a
+//! run in progress holds it up, not one you haven't reviewed.
 
 use crate::board::{now_ms, required, run_from_row, sql, begin_run, task_from_row, with_store, Result, Run, Store, Task};
+use crate::schedule::Schedule;
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::HashMap;
@@ -41,14 +46,31 @@ pub struct DueTask {
     pub explores: bool,
 }
 
+/// A task with times of its own, and no run in progress.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scheduled {
+    #[serde(flatten)]
+    pub task: DueTask,
+    /// Whether its time has come, and no run started since.
+    pub due: bool,
+    /// The time that has come, or else the next one.
+    pub at: i64,
+}
+
 #[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Due {
+    /// Those with an agent prompt and a schedule. The due ones come first, and all of them by their time.
+    pub scheduled: Vec<Scheduled>,
+    /// Until when agents get nothing from the queue, if one of its tasks started too recently: see `Settings::queue_gap_minutes`.
+    pub paused_until: Option<i64>,
     pub order: Order,
     /// How many of `tasks` are due: as many as more runs may be open. The others wait.
     pub slots: i64,
-    /// The runs in progress and those to review.
+    /// The runs in progress and those to review, without those of tasks with a schedule.
     pub open: i64,
-    /// Those with an agent prompt and no open run, the next first.
+    /// Those with an agent prompt, no schedule and no open run, the next first.
     pub tasks: Vec<DueTask>,
 }
 
@@ -60,6 +82,9 @@ pub struct Settings {
     pub run_limit: i64,
     /// After how long a run in progress expires.
     pub run_expiry_minutes: i64,
+    /// How long after a task of the queue started the next one may, or 0 for whenever an agent asks. So
+    /// an agent can ask often, for the tasks with a schedule, and still do few of the others.
+    pub queue_gap_minutes: i64,
     /// The agent that's scheduled to do tasks by itself, unless there's none.
     pub agent: Option<Agent>,
 }
@@ -79,6 +104,8 @@ pub enum Next {
     Run(Task, Run),
     /// As many runs are open as may be.
     Full { open: i64, limit: i64 },
+    /// One of the queue started too recently.
+    Paused { until: i64 },
     /// No task has an agent prompt and no open run.
     Nothing,
 }
@@ -87,6 +114,11 @@ pub(crate) const ORDER: &str = "due_order";
 const RUN_LIMIT: (&str, i64) = ("run_limit", 5);
 const AGENT: &str = "agent";
 const RUN_EXPIRY: (&str, i64) = ("run_expiry_minutes", 4 * 60);
+const QUEUE_GAP: (&str, i64) = ("queue_gap_minutes", 0);
+/// Up to a week.
+pub const QUEUE_GAPS: std::ops::RangeInclusive<i64> = 0..=7 * 24 * 60;
+/// An agent that asks every two hours does so a little sooner or later each time, and still gets a task each time.
+const EARLY_MS: i64 = 5 * 60 * 1000;
 pub const RUN_LIMITS: std::ops::RangeInclusive<i64> = 1..=100;
 /// From ten minutes to a week.
 pub const RUN_EXPIRIES: std::ops::RangeInclusive<i64> = 10..=7 * 24 * 60;
@@ -168,6 +200,7 @@ impl Store {
         Ok(Settings {
             run_limit: self.setting(RUN_LIMIT.0)?.unwrap_or(RUN_LIMIT.1),
             run_expiry_minutes: self.setting(RUN_EXPIRY.0)?.unwrap_or(RUN_EXPIRY.1),
+            queue_gap_minutes: self.setting(QUEUE_GAP.0)?.unwrap_or(QUEUE_GAP.1),
             agent: self.setting(AGENT)?,
         })
     }
@@ -184,6 +217,13 @@ impl Store {
             return Err("A run can expire after ten minutes at the soonest, and a week at the latest".into());
         }
         self.set_setting(RUN_EXPIRY.0, &minutes)
+    }
+
+    pub fn set_queue_gap(&self, minutes: i64) -> Result<()> {
+        if !QUEUE_GAPS.contains(&minutes) {
+            return Err("The queue can wait for a week at most".into());
+        }
+        self.set_setting(QUEUE_GAP.0, &minutes)
     }
 
     /// Keeps that an agent is scheduled, and how often. One that says so again changed its pace.
@@ -222,38 +262,59 @@ impl Store {
                 (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.id),
                 (SELECT MAX(r.started_at) FROM runs r WHERE r.task_id = t.id),
                 (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.id AND r.completed_at IS NOT NULL),
-                (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.id AND r.useful)
+                (SELECT COUNT(*) FROM runs r WHERE r.task_id = t.id AND r.useful),
+                t.schedule, t.scheduled_at,
+                (SELECT MAX(r.started_at) FROM runs r WHERE r.task_id = t.id AND r.completed_at IS NOT NULL)
             FROM tasks t
             WHERE t.agent_prompt <> '' AND NOT EXISTS (
-                SELECT 1 FROM runs r WHERE r.task_id = t.id AND (r.completed_at IS NULL AND r.started_at > ?1 OR r.completed_at IS NOT NULL AND r.reviewed_at IS NULL)
+                SELECT 1 FROM runs r WHERE r.task_id = t.id AND (
+                    r.completed_at IS NULL AND r.started_at > ?1 OR t.schedule IS NULL AND r.completed_at IS NOT NULL AND r.reviewed_at IS NULL
+                )
             )",
         ))?;
         let rows = sql(stmt.query_map([live], |r| {
             let (task_id, created_at, position, runs, last_run_at): (i64, i64, i64, i64, Option<i64>) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
-            Ok(Candidate {
+            let candidate = Candidate {
                 due: DueTask { task_id, runs, last_run_at, action_items: 0, reports: r.get(5)?, useful: r.get(6)?, explores: false },
                 created_at,
                 position,
                 since: last_run_at.unwrap_or(created_at),
                 value: 1.0,
-            })
+            };
+            // What came of the time that's past: a run that expired doesn't count, so that its task is due again.
+            let settled = r.get::<_, Option<i64>>(8)?.max(r.get(9)?).unwrap_or(0);
+            Ok((candidate, crate::board::schedule_from_row(r)?, settled))
         }))?;
-        let mut all: Vec<Candidate> = sql(rows.collect())?;
-        for c in &mut all {
+        let (mut all, mut scheduled): (Vec<Candidate>, Vec<Scheduled>) = (vec![], vec![]);
+        for row in rows {
+            let (mut c, schedule, settled): (Candidate, Option<Schedule>, i64) = sql(row)?;
             c.value += paid.get(&c.due.task_id).copied().unwrap_or(0.0);
             c.due.action_items = items.get(&c.due.task_id).copied().unwrap_or(0);
+            let Some(schedule) = schedule else {
+                all.push(c);
+                continue;
+            };
+            let past = schedule.last(now).filter(|at| *at > settled);
+            if let Some(at) = past.or_else(|| schedule.next(now)) {
+                scheduled.push(Scheduled { task: c.due, due: past.is_some(), at });
+            }
         }
-        let started: i64 = sql(self.conn.query_row("SELECT COUNT(*) FROM runs", [], |r| r.get(0)))?;
-        let open: i64 = sql(self.conn.query_row(
-            "SELECT COUNT(*) FROM runs WHERE completed_at IS NULL AND started_at > ?1 OR completed_at IS NOT NULL AND reviewed_at IS NULL",
+        scheduled.sort_by_key(|s| (!s.due, s.at, s.task.task_id));
+        // Of the queue's tasks alone: the others come and go by themselves.
+        let (started, last_started, open): (i64, Option<i64>, i64) = sql(self.conn.query_row(
+            "SELECT COUNT(*), MAX(r.started_at),
+                COUNT(CASE WHEN r.completed_at IS NULL AND r.started_at > ?1 OR r.completed_at IS NOT NULL AND r.reviewed_at IS NULL THEN 1 END)
+            FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.schedule IS NULL",
             [live],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ))?;
+        let gap = settings.queue_gap_minutes * 60 * 1000;
+        let paused_until = last_started.map(|at| at + gap - EARLY_MS).filter(|until| gap > 0 && *until > now);
         let order = self.due_order()?;
         let tasks = arrange(all, order, now, started);
         let slots = (settings.run_limit - open).clamp(0, tasks.len() as i64);
-        Ok(Due { order, slots, open, tasks })
+        Ok(Due { scheduled, paused_until, order, slots, open, tasks })
     }
 
     /// Puts the due tasks in your own order, which from then on is the one they're in.
@@ -266,33 +327,41 @@ impl Store {
         self.set_due_order(Order::Manual)
     }
 
-    /// Starts a run of the task on top, for an agent that asks what to do. Two that ask at once get
-    /// different tasks.
+    /// Starts a run of the scheduled task that has been due the longest, or else of the one on top of the
+    /// queue, for an agent that asks what to do. Two that ask at once get different tasks.
     pub fn next_task(&self, model: &str) -> Result<Next> {
         let model = required(model, "The model")?;
         let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
         let due = self.due()?;
-        let Some(next) = due.tasks.first() else {
-            return Ok(Next::Nothing);
+        let id = match (due.scheduled.first().filter(|s| s.due), due.tasks.first()) {
+            (Some(scheduled), _) => scheduled.task.task_id,
+            (None, None) => return Ok(Next::Nothing),
+            (None, Some(_)) if due.slots == 0 => return Ok(Next::Full { open: due.open, limit: self.settings()?.run_limit }),
+            (None, Some(next)) => match due.paused_until {
+                Some(until) => return Ok(Next::Paused { until }),
+                None => next.task_id,
+            },
         };
-        if due.slots == 0 {
-            return Ok(Next::Full { open: due.open, limit: self.settings()?.run_limit });
-        }
-        let run = begin_run(&tx, next.task_id, &model)?;
-        let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [next.task_id], task_from_row))?;
+        let run = begin_run(&tx, id, &model)?;
+        let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [id], task_from_row))?;
         sql(tx.commit())?;
         Ok(Next::Run(task, run))
     }
 
     /// Starts a run of a task you picked, whatever is on top and however many runs are open: the limit
-    /// is for agents that take tasks by themselves. Not while it has an open run, as it isn't due then.
+    /// is for agents that take tasks by themselves. Not while it has an open run, as it isn't due then,
+    /// but one with a schedule can start before its time.
     pub fn start_task(&self, id: i64, model: &str) -> Result<(Task, Run)> {
         let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
         let task = sql(tx.query_row("SELECT * FROM tasks WHERE id = ?1", [id], task_from_row).optional())?.ok_or_else(|| format!("There's no routine {id}"))?;
         if task.agent_prompt.is_empty() {
             return Err(format!("“{}” has no agent prompt, which says how to do it", task.title));
         }
-        if !self.due()?.tasks.iter().any(|t| t.task_id == id) {
+        let due = self.due()?;
+        if !due.tasks.iter().chain(due.scheduled.iter().map(|s| &s.task)).any(|t| t.task_id == id) {
+            if task.schedule.is_some() {
+                return Err(format!("“{}” is in progress already", task.title));
+            }
             return Err(format!("“{}” has an open run already: it's in progress, or its result waits to be reviewed in Roshi", task.title));
         }
         let run = begin_run(&tx, id, model)?;
@@ -345,6 +414,15 @@ pub async fn set_run_limit(workspace: i64, limit: i64) -> Result<Due> {
 pub async fn set_run_expiry(workspace: i64, minutes: i64) -> Result<Due> {
     with_store(workspace, move |s| {
         s.set_run_expiry(minutes)?;
+        s.due()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_queue_gap(workspace: i64, minutes: i64) -> Result<Due> {
+    with_store(workspace, move |s| {
+        s.set_queue_gap(minutes)?;
         s.due()
     })
     .await
@@ -544,7 +622,7 @@ mod tests {
         let (dir, store) = fixture("limit");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
         let tasks: Vec<i64> = (0..4).map(|i| store.save_task(None, space, None, &format!("T{i}"), "", "Do it").unwrap().id).collect();
-        assert_eq!(store.settings().unwrap(), Settings { run_limit: 5, run_expiry_minutes: 240, agent: None });
+        assert_eq!(store.settings().unwrap(), Settings { run_limit: 5, run_expiry_minutes: 240, queue_gap_minutes: 0, agent: None });
         store.set_run_limit(2).unwrap();
         let due = store.due().unwrap();
         assert_eq!((due.slots, due.open, due.tasks.len()), (2, 0, 4));
@@ -574,8 +652,84 @@ mod tests {
 
         assert!(store.set_run_limit(0).is_err());
         assert!(store.set_run_expiry(5).is_err());
-        assert_eq!(store.board().unwrap().settings, Settings { run_limit: 2, run_expiry_minutes: 60, agent: None });
+        assert_eq!(store.board().unwrap().settings, Settings { run_limit: 2, run_expiry_minutes: 60, queue_gap_minutes: 0, agent: None });
         assert_eq!(tasks.len(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every day, at the minute it was `minutes` ago.
+    fn daily(minutes: i64) -> Schedule {
+        use chrono::{Local, TimeZone};
+        let at = Local.timestamp_millis_opt(now_ms() - minutes * 60 * 1000).unwrap();
+        Schedule { days: (1..=7).collect(), times: vec![at.format("%H:%M").to_string()] }
+    }
+
+    #[test]
+    fn a_scheduled_task_is_due_at_its_time_and_before_the_queue() {
+        let (dir, store) = fixture("scheduled");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
+        let (queued, plan) = (task("Queued"), task("Food plan"));
+        store.set_run_limit(1).unwrap();
+        started(store.next_task("m").unwrap());
+
+        // The time that passed before it had the schedule doesn't count.
+        store.set_task_schedule(plan, Some(&daily(30))).unwrap();
+        let due = store.due().unwrap();
+        assert_eq!((ids(&due), due.scheduled.len(), due.scheduled[0].due, due.open), (vec![], 1, false, 1));
+        assert!(due.scheduled[0].at > now_ms());
+        assert_eq!(store.next_task("m").unwrap(), Next::Nothing);
+
+        // As if it had been set two weeks ago: many times were missed, and it's due once, though the queue is full.
+        store.conn.execute("UPDATE tasks SET scheduled_at = ?2 WHERE id = ?1", params![plan, now_ms() - 14 * DAY]).unwrap();
+        // Saved again as it is, it stays due.
+        store.set_task_schedule(plan, Some(&daily(30))).unwrap();
+        assert!(store.due().unwrap().scheduled[0].due);
+        let (next, run) = started(store.next_task("m").unwrap());
+        assert_eq!((next.id, store.due().unwrap().open), (plan, 1));
+        assert!(store.due().unwrap().scheduled.is_empty());
+        assert!(store.start_task(plan, "m").unwrap_err().contains("in progress"));
+
+        // Done, it waits for its next time, and not for you to review it.
+        store.complete_run(run.id, "Soup", &[], &[], None).unwrap();
+        let due = store.due().unwrap();
+        assert_eq!((due.scheduled[0].due, due.open), (false, 1));
+        store.conn.execute("UPDATE runs SET started_at = ?2 WHERE id = ?1", params![run.id, now_ms() - DAY]).unwrap();
+        assert!(store.due().unwrap().scheduled[0].due);
+        // It can also start before its time, and one that expires doesn't use up the time.
+        let early = store.start_task(plan, "m").unwrap().1;
+        store.conn.execute("UPDATE runs SET started_at = ?2 WHERE id = ?1", params![early.id, now_ms() - 5 * 3600 * 1000]).unwrap();
+        assert!(store.due().unwrap().scheduled[0].due);
+
+        // Back in the queue, it waits its turn, and its report to review counts again.
+        let back = store.set_task_schedule(plan, None).unwrap();
+        assert_eq!(back.schedule, None);
+        let due = store.due().unwrap();
+        assert_eq!((due.scheduled.len(), due.open), (0, 2));
+        assert!(!ids(&due).contains(&queued));
+        assert!(store.set_task_schedule(999, None).is_err());
+        assert!(store.set_task_schedule(plan, Some(&Schedule { days: vec![], times: vec![] })).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_queue_can_go_slower_than_agents_ask() {
+        let (dir, store) = fixture("gap");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
+        let (_, _, watch) = (task("A"), task("B"), task("Watch"));
+        store.set_task_schedule(watch, Some(&daily(1))).unwrap();
+        store.set_queue_gap(120).unwrap();
+        let first = started(store.next_task("m").unwrap()).1;
+        assert!(matches!(store.next_task("m").unwrap(), Next::Paused { until } if until > now_ms()));
+        // What has a schedule doesn't wait for that.
+        store.conn.execute("UPDATE tasks SET scheduled_at = 0 WHERE id = ?1", [watch]).unwrap();
+        assert_eq!(started(store.next_task("m").unwrap()).0.id, watch);
+        // Nor does the queue wait for it, and asked a minute early, it's close enough.
+        store.conn.execute("UPDATE runs SET started_at = ?2 WHERE id = ?1", params![first.id, now_ms() - 119 * 60 * 1000]).unwrap();
+        assert_eq!(store.due().unwrap().paused_until, None);
+        started(store.next_task("m").unwrap());
+        assert!(store.set_queue_gap(-1).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

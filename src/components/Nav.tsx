@@ -12,7 +12,7 @@ export function Nav() {
   const showDue = useStore((s) => s.showDue);
   const showActions = useStore((s) => s.showActions);
   const toReview = useStore((s) => s.runs.filter((r) => runState(r, s.settings.runExpiryMinutes) === "review").length);
-  const due = useStore((s) => (s.due && !("error" in s.due) ? s.due.tasks.length : 0));
+  const due = useStore((s) => (s.due && !("error" in s.due) ? s.due.tasks.length + s.due.scheduled.filter((t) => t.due).length : 0));
   const toDo = useStore((s) => s.actionItems.filter((item) => !item.doneAt).length);
   const views: [View, string, string, typeof ListTodo, () => void, number][] = [
     ["board", "Board", "B", LayoutDashboard, showBoard, 0],
@@ -50,7 +50,7 @@ export function Scopes({ view }: { view: Exclude<View, "board"> }) {
       ? s.actionItems.filter((item) => !item.doneAt).map((item) => sourceOf(s, item)?.task.spaceId ?? null)
       : [
           ...s.runs.filter((r) => ["running", "review"].includes(runState(r, s.settings.runExpiryMinutes))).map((r) => r.taskId),
-          ...(s.due && !("error" in s.due) ? s.due.tasks.map((t) => t.taskId) : []),
+          ...(s.due && !("error" in s.due) ? [...s.due.scheduled, ...s.due.tasks].map((t) => t.taskId) : []),
         ].map((id) => s.tasks.find((t) => t.id === id)?.spaceId ?? null);
   const row = (key: string, name: string, color: string | undefined, on: boolean, count: number, pick: () => void) => (
     <button

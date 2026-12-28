@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Workspace } from "../types";
+import type { ActionItem, Area, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Workspace } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -13,7 +13,7 @@ const invoke = <T,>(command: string, args?: Record<string, unknown>) => invokeAn
 interface Rows {
   spaces: { id: number; name: string; question: string; color: string }[];
   groups: { id: number; spaceId: number; name: string; icon: string; color: string }[];
-  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string }[];
+  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string; schedule: Schedule | null }[];
   runs: (Omit<Run, "id" | "taskId" | "suggestions"> & { id: number; taskId: number; suggestions: (Omit<Suggestion, "id"> & { id: number })[] })[];
   actionItems: (Omit<ActionItem, "id" | "suggestionId"> & { id: number; suggestionId: number | null })[];
   settings: Settings;
@@ -28,6 +28,7 @@ const toTask = (row: Rows["tasks"][number]): Task => ({
   title: row.title,
   notes: row.notes,
   agentPrompt: row.agentPrompt,
+  schedule: row.schedule,
   status: "new",
   done: 0,
   total: 0,
@@ -43,10 +44,10 @@ const toRun = (row: Rows["runs"][number]): Run => ({
 });
 const toActionItem = (row: Rows["actionItems"][number]): ActionItem => ({ ...row, id: String(row.id), suggestionId: row.suggestionId === null ? null : String(row.suggestionId) });
 
-const toDue = (row: { order: DueOrder; slots: number; open: number; tasks: (Omit<DueTask, "taskId"> & { taskId: number })[] }): Due => ({
-  order: row.order,
-  slots: row.slots,
-  open: row.open,
+type Numbered<T> = Omit<T, "taskId"> & { taskId: number };
+const toDue = (row: Omit<Due, "tasks" | "scheduled"> & { tasks: Numbered<DueTask>[]; scheduled: Numbered<ScheduledTask>[] }): Due => ({
+  ...row,
+  scheduled: row.scheduled.map((t) => ({ ...t, taskId: String(t.taskId) })),
   tasks: row.tasks.map((t) => ({ ...t, taskId: String(t.taskId) })),
 });
 
@@ -128,10 +129,16 @@ export const api = {
   /** Its tasks stay in the problem space, in no group. */
   deleteArea: async (id: string): Promise<void> => (isTauri ? invoke("delete_group", { id: num(id) }) : undefined),
 
-  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "" }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt">): Promise<Task> =>
+  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "", schedule }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt" | "schedule">): Promise<Task> =>
     isTauri
       ? toTask(await invoke("save_task", { id: num(id), spaceId: num(spaceId), groupId: num(areaId), title, notes, agentPrompt }))
-      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, status: "new", done: 0, total: 0, unit: "", emits: [] },
+      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, schedule, status: "new", done: 0, total: 0, unit: "", emits: [] },
+
+  /** With `null` it goes to the end of the queue. */
+  setTaskSchedule: async (id: string, schedule: Schedule | null): Promise<void> => {
+    if (isTauri) await invoke("set_task_schedule", { id: num(id), schedule });
+    else mock.scheduled(id);
+  },
 
   deleteTask: async (id: string): Promise<void> => (isTauri ? invoke("delete_task", { id: num(id) }) : undefined),
 
@@ -213,6 +220,12 @@ export const api = {
   setRunExpiry: async (minutes: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
     if (isTauri) return toDue(await invoke("set_run_expiry", { minutes }));
     mock.settings.runExpiryMinutes = minutes;
+    return mock.due(sample);
+  },
+
+  setQueueGap: async (minutes: number, sample: Pick<Board, "tasks" | "runs" | "actionItems">): Promise<Due> => {
+    if (isTauri) return toDue(await invoke("set_queue_gap", { minutes }));
+    mock.settings.queueGapMinutes = minutes;
     return mock.due(sample);
   },
 

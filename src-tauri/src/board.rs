@@ -4,6 +4,7 @@
 //! run, and the runs are its history. A run can suggest action items, which become real ones once
 //! they're added to the list.
 
+use crate::schedule::Schedule;
 use crate::workspace::Workspaces;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,8 @@ pub struct Task {
     pub notes: String,
     /// How an agent does it, or nothing.
     pub agent_prompt: String,
+    /// When it's due, or nothing while it's in the queue instead.
+    pub schedule: Option<Schedule>,
 }
 
 /// One time an agent did a task. It's in progress until it's completed, which is when it gets its result.
@@ -156,6 +159,11 @@ fn group_from_row(row: &Row) -> rusqlite::Result<Group> {
     Ok(Group { id: row.get("id")?, space_id: row.get("space_id")?, name: row.get("name")?, icon: row.get("icon")?, color: row.get("color")? })
 }
 
+/// A task's schedule as the database has it. One this version can't read is from a newer one, and doesn't count.
+pub(crate) fn schedule_from_row(row: &Row) -> rusqlite::Result<Option<Schedule>> {
+    Ok(row.get::<_, Option<String>>("schedule")?.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
 pub(crate) fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
     Ok(Task {
         id: row.get("id")?,
@@ -164,6 +172,7 @@ pub(crate) fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         title: row.get("title")?,
         notes: row.get("notes")?,
         agent_prompt: row.get("agent_prompt")?,
+        schedule: schedule_from_row(row)?,
     })
 }
 
@@ -252,7 +261,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 9] = [
+const UPGRADES: [&str; 10] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -280,6 +289,9 @@ const UPGRADES: [&str; 9] = [
     // As JSON, since they're Linear's and only ever read with their action item.
     "ALTER TABLE action_items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]';",
     "ALTER TABLE runs ADD COLUMN memory TEXT;",
+    // As JSON (see schedule.rs), and since when it has that one: the times before it don't count.
+    "ALTER TABLE tasks ADD COLUMN schedule TEXT;
+    ALTER TABLE tasks ADD COLUMN scheduled_at INTEGER;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -527,6 +539,23 @@ impl Store {
                 task_from_row,
             ),
         };
+        sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
+    }
+
+    /// Gives a task times of its own, or with `None` puts it in the queue, after the others there. Times
+    /// that passed before it had this schedule aren't made up for.
+    pub fn set_task_schedule(&self, id: i64, schedule: Option<&Schedule>) -> Result<Task> {
+        let schedule = schedule.map(Schedule::checked).transpose()?;
+        let text = schedule.map(|s| serde_json::to_string(&s)).transpose().map_err(|e| e.to_string())?;
+        let saved = self.conn.query_row(
+            &format!(
+                "UPDATE tasks SET schedule = ?2,
+                scheduled_at = CASE WHEN ?2 IS NULL THEN NULL WHEN schedule IS ?2 THEN scheduled_at ELSE ?3 END,
+                due_position = CASE WHEN schedule IS NOT NULL AND ?2 IS NULL THEN {LAST} ELSE due_position END WHERE id = ?1 RETURNING *"
+            ),
+            params![id, text, now_ms()],
+            task_from_row,
+        );
         sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
     }
 
@@ -782,6 +811,11 @@ pub async fn save_task(workspace: i64, id: Option<i64>, space_id: i64, group_id:
 }
 
 #[tauri::command]
+pub async fn set_task_schedule(workspace: i64, id: i64, schedule: Option<Schedule>) -> Result<Task> {
+    with_store(workspace, move |s| s.set_task_schedule(id, schedule.as_ref())).await
+}
+
+#[tauri::command]
 pub async fn delete_task(workspace: i64, id: i64) -> Result<()> {
     with_store(workspace, move |s| s.delete_task(id)).await
 }
@@ -950,7 +984,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);

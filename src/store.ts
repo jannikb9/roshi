@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
 import * as mock from "./mock";
-import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Workspace } from "./types";
+import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Workspace } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -74,6 +74,8 @@ interface State {
   editing: Editing | null;
   /** The task whose agent prompt is open in its dialog. */
   promptOf: string | null;
+  /** The task whose schedule is open in its dialog. */
+  scheduleOf: string | null;
   /** Set while the run history is open: of one task, or with `null` of all. It opens at a run, or at the latest. */
   history: { taskId: string | null; runId?: string } | null;
   settings: Settings;
@@ -145,6 +147,9 @@ interface State {
   createActionItem: () => Promise<void>;
   loadDue: () => Promise<void>;
   setDueOrder: (order: DueOrder) => Promise<void>;
+  /** Gives a task times of its own, or with `null` puts it in the queue. */
+  setTaskSchedule: (id: string, schedule: Schedule | null) => Promise<void>;
+  setQueueGap: (minutes: number) => Promise<void>;
   setRunLimit: (limit: number) => Promise<void>;
   setRunExpiry: (minutes: number) => Promise<void>;
   /** Forgets the scheduled agent, which goes on until its schedule is deleted in Claude. */
@@ -186,7 +191,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -347,7 +352,7 @@ export const useStore = create<State>((set, get) => {
     const board = await inTurn(work);
     // The sample's problems and findings aren't part of the board: they come with the groups they're in.
     const items = hasAgents ? mock.items.filter((i) => board.areas.some((a) => a.id === i.areaId)) : [];
-    set({ ...board, items, loadError: null, saveError: null, editing: null, promptOf: null, history: null, dueAt: null, reading: false, actionAt: null });
+    set({ ...board, items, loadError: null, saveError: null, editing: null, promptOf: null, scheduleOf: null, history: null, dueAt: null, reading: false, actionAt: null });
     get().focusBoard();
   };
 
@@ -374,6 +379,7 @@ export const useStore = create<State>((set, get) => {
           filter: "all",
           editing: null,
           promptOf: null,
+          scheduleOf: null,
           history: null,
           dueAt: null,
           reading: false,
@@ -427,11 +433,12 @@ export const useStore = create<State>((set, get) => {
   connectOpen: false,
   editing: null,
   promptOf: null,
+  scheduleOf: null,
   history: null,
   dueAt: null,
   reading: false,
   actionAt: null,
-  settings: { runLimit: 5, runExpiryMinutes: 240 },
+  settings: { runLimit: 5, runExpiryMinutes: 240, queueGapMinutes: 0 },
   due: null,
   settingsOf: null,
   revisions: null,
@@ -672,7 +679,7 @@ export const useStore = create<State>((set, get) => {
   createTask: async (given, areaId) => {
     const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
     if (!spaceId) return get().createSpace();
-    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New routine", notes: "" }));
+    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New routine", notes: "", schedule: null }));
     if (task) set((s) => ({ view: "board", tasks: [...s.tasks, task], editing: { type: "task", id: task.id, field: "title", fresh: true } }));
   },
   updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
@@ -690,6 +697,7 @@ export const useStore = create<State>((set, get) => {
       set((s) => ({ ...withMoved(s, id, back), saveError: `“${area.name}” wasn't moved: ${e}` }));
     }
   },
+  setTaskSchedule: (id, schedule) => update("tasks", id, { schedule }, () => api.setTaskSchedule(id, schedule)),
   updateTask: (id, change) => update("tasks", id, change, (task) => api.saveTask(id, task)),
   deleteSpace: async (id) => {
     if (!(await deleted(() => api.deleteSpace(id)))) return;
@@ -754,6 +762,16 @@ export const useStore = create<State>((set, get) => {
       set({ due });
     } catch (e) {
       set({ settings: before, saveError: `Couldn't change when runs expire: ${e}` });
+    }
+  },
+  setQueueGap: async (queueGapMinutes) => {
+    const before = get().settings;
+    set({ settings: { ...before, queueGapMinutes } });
+    try {
+      const due = await inTurn(() => api.setQueueGap(queueGapMinutes, get()));
+      set({ due });
+    } catch (e) {
+      set({ settings: before, saveError: `Couldn't change how often the queue goes on: ${e}` });
     }
   },
   forgetAgent: async () => {

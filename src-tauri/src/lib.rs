@@ -6,6 +6,7 @@ mod linear;
 mod link;
 mod menu;
 mod revision;
+mod schedule;
 mod webview;
 mod workspace;
 
@@ -47,6 +48,7 @@ pub fn run() {
             board::move_group,
             board::delete_group,
             board::save_task,
+            board::set_task_schedule,
             board::delete_task,
             board::start_run,
             board::complete_run,
@@ -62,6 +64,7 @@ pub fn run() {
             due::arrange_due,
             due::set_run_limit,
             due::set_run_expiry,
+            due::set_queue_gap,
             due::forget_agent,
             revision::revisions,
             revision::save_revision,

@@ -51,28 +51,54 @@ export function Settings() {
 const heading = "text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none";
 const note = "mt-1.5 max-w-[60ch] text-[12px] leading-[18px] text-fg-subtle";
 
+/** The least time between two routines of the queue, in minutes. */
+const queueGaps: [number, string][] = [
+  [0, "each time the agent looks"],
+  [120, "every 2 hours at most"],
+  [240, "every 4 hours at most"],
+  [480, "every 8 hours at most"],
+  [1440, "once a day at most"],
+  [10080, "once a week at most"],
+];
+
 function General() {
   const settings = useStore((s) => s.settings);
   const setRunLimit = useStore((s) => s.setRunLimit);
   const setRunExpiry = useStore((s) => s.setRunExpiry);
+  const setQueueGap = useStore((s) => s.setQueueGap);
   const workspace = useStore((s) => s.workspaces.find((w) => w.id === s.workspace)!);
   return (
     <section>
       <h3 className={heading}>Agents</h3>
       <p className={note}>These are for the workspace “{workspace.name}”. Each has its own agent and limits.</p>
       <ScheduledAgent />
-      <label className="mt-5 flex items-center gap-1.5 text-[13px] text-fg-muted">
+      <label className="mt-5 flex items-center gap-2 text-[13px] text-fg-muted">
+        Take a routine from the queue
+        <select
+          value={settings.queueGapMinutes}
+          onChange={(e) => void setQueueGap(Number(e.target.value))}
+          className="h-7 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted"
+        >
+          {queueGaps.map(([minutes, label]) => (
+            <option key={minutes} value={minutes}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className={note}>Routines on a schedule don't wait for this. So your agent can look for routines often enough to start those on time, and still do fewer from the queue.</p>
+      <label className="mt-4 flex items-center gap-1.5 text-[13px] text-fg-muted">
         At most
         <NumberField label="Open runs at most" value={settings.runLimit} min={1} max={100} step={1} onSave={(n) => void setRunLimit(n)} />
         open runs
       </label>
-      <p className={note}>A run is open while it's in progress and until you've reviewed it. Agents get no routine while this many are open, so that they don't do more than you can look at.</p>
+      <p className={note}>A run is open while it's in progress and until you've reviewed it. Agents get nothing from the queue while this many are open, so that they don't do more than you can look at. Routines on a schedule run anyway, and theirs don't count.</p>
       <label className="mt-4 flex items-center gap-1.5 text-[13px] text-fg-muted">
         Runs expire after
         <NumberField label="Hours until a run expires" value={settings.runExpiryMinutes / 60} min={0.5} max={168} step={0.5} onSave={(h) => void setRunExpiry(Math.round(h * 60))} />
         hours
       </label>
-      <p className={note}>A run that isn't handed in within {expiryText(settings.runExpiryMinutes)} is given up on, and its routine is back in the queue. The agent can still hand it in.</p>
+      <p className={note}>A run that isn't handed in within {expiryText(settings.runExpiryMinutes)} is given up on, and its routine is due again. The agent can still hand it in.</p>
     </section>
   );
 }
@@ -95,7 +121,7 @@ function ScheduledAgent() {
       <div className="mt-3 flex items-center gap-2">
         <span className="mr-auto flex items-center gap-1.5 text-[13px] text-fg-muted">
           <span className="size-1.5 rounded-full bg-add" />
-          An agent does a routine {agent.pace}
+          An agent looks for a routine {agent.pace}
         </span>
         <Button variant="outline" onClick={() => set({ connectOpen: true })}>
           Change

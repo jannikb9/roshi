@@ -14,15 +14,21 @@ use std::path::Path;
 const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one on top, does it, and hands in what came out.
 
   roshi routine next --model <model> [--workspace <number>] [--json]
-      Starts a run of the next routine in the queue and prints what to do, with the run's number and what the
+      Starts a run of the next routine and prints what to do, with the run's number and what the
       routine's problem space is about. If earlier runs of the routine left a memory, it prints that too.
-      Prints that nothing is due when as many runs are open as you allow, or when every routine with
-      an agent prompt has an open run. A run is open until you've reviewed what came out.
+      A routine whose scheduled time has come goes first, then the one on top of the queue.
+      Prints that nothing is due when no scheduled time has come and the queue has nothing to give: as many
+      runs are open as you allow, every routine in it has an open run, or the last one started too
+      recently. A run is open until you've reviewed what came out.
       Each workspace has routines of its own. Without --workspace, it's the first one's.
 
   roshi routine start <routine> --model <model> [--workspace <number>] [--json]
       As roshi routine next, but for the routine with that number, wherever it is in the queue and however
       many runs are open.
+
+  roshi routine done <run> --nothing-new [--result <file>] [--memory <file>]
+      Completes a run that found nothing worth the user's time. It's in the run history, but it doesn't
+      wait to be reviewed.
 
   roshi routine done <run> --result <file> [--artifact <file.html>]… [--suggestions <file.json>] [--memory <file>]
       Completes the run, named as it was when it started, as in 12 or 2-12. The result is Markdown, from a file or with - from standard input.
@@ -150,11 +156,20 @@ fn next(words: &[&str]) -> Result<()> {
             }
             return Ok(());
         }
+        Next::Paused { until } => {
+            if json {
+                println!("{}", json!({ "run": null, "why": "paused", "until": until }));
+            } else {
+                let minutes = (until - now_ms()).max(0) / 60_000 + 1;
+                println!("Nothing is due: a routine of the queue started recently, and the next one may in {minutes} min.");
+            }
+            return Ok(());
+        }
         Next::Nothing => {
             if json {
                 println!("{}", json!({ "run": null, "why": "nothing" }));
             } else {
-                println!("Nothing is due: every routine with an agent prompt has an open run, or none has one.");
+                println!("Nothing is due: no scheduled time has come, and the queue has no routine without an open run.");
             }
             return Ok(());
         }
@@ -239,18 +254,32 @@ fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&
         Some(_) => "It replaces the memory above, so keep what still matters of that and\ndrop the rest. Without --memory, it stays as it is.",
         None => "If it needs nothing, leave --memory out.",
     };
+    if task.schedule.is_some() {
+        text += &format!(
+            "\n\nIf there's nothing new that's worth the user's time, don't write a report. Hand in like this instead, with\n\
+            --memory as above, and the user doesn't have to review it:\n  roshi routine done {run} --nothing-new"
+        );
+    }
     text
 }
 
 fn finish(words: &[&str]) -> Result<()> {
-    let options = options(words, &[])?;
+    let options = options(words, &["--nothing-new"])?;
+    let nothing_new = options.flags.contains(&"--nothing-new");
     options.only(&["--result", "--artifact", "--suggestions", "--memory"])?;
     let (name, (workspace, id)) = match options.rest.as_slice() {
         [name] => (*name, parse_run(name).ok_or_else(|| format!("{name} isn't a run's number"))?),
         [] => return Err("Say which run is done: roshi routine done <run> --result <file>".into()),
         [_, word, ..] => return Err(format!("roshi routine done takes no {word}. See roshi help.")),
     };
-    let result = read(options.one("--result")?.ok_or("Hand in the result with --result <file>, or --result - to read it from standard input.")?)?;
+    if nothing_new && !(options.all("--artifact").is_empty() && options.all("--suggestions").is_empty()) {
+        return Err("With --nothing-new nobody looks at what came out. Leave it out to hand in artifacts or suggested tasks.".into());
+    }
+    let result = match options.one("--result")? {
+        Some(file) => read(file)?,
+        None if nothing_new => "Nothing new.".into(),
+        None => return Err("Hand in the result with --result <file>, or --result - to read it from standard input.".into()),
+    };
     let artifacts = options
         .all("--artifact")
         .into_iter()
@@ -272,6 +301,9 @@ fn finish(words: &[&str]) -> Result<()> {
     }
     let expired = now_ms() - before.started_at > store.settings()?.run_expiry_minutes * 60 * 1000;
     let run = store.complete_run(id, &result, &artifacts, &suggestions, memory.as_deref())?;
+    if nothing_new {
+        store.set_run_reviewed(id, true)?;
+    }
     let mut done = format!("Run {name} is done");
     let counts: Vec<String> = [(run.artifacts.len(), "artifact"), (run.suggestions.len(), "suggested task")]
         .into_iter()
@@ -377,6 +409,11 @@ mod tests {
         assert!(text.starts_with("Run 2-1 of") && text.contains("roshi routine done 2-1 --result"), "{text}");
         assert!(!text.contains("earlier runs") && text.contains("--memory memory.md. If it needs nothing"), "{text}");
         let text = brief(&task, "2-1", "A", "", None, Some("Watched: s1"));
+        assert!(!text.contains("--nothing-new"), "{text}");
+        let schedule = crate::schedule::Schedule { days: vec![7], times: vec!["09:00".into()] };
+        let scheduled = store.set_task_schedule(task.id, Some(&schedule)).unwrap();
+        let handed = brief(&scheduled, "2-1", "A", "", None, None);
+        assert!(handed.ends_with("roshi routine done 2-1 --nothing-new"), "{handed}");
         assert!(text.contains("left for you:\nWatched: s1\n\nWhen it's done") && text.contains("It replaces the memory above"), "{text}");
         drop(store);
         let _ = std::fs::remove_file(&path);

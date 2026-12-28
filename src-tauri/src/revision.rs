@@ -11,6 +11,7 @@
 
 use crate::board::{artifact_name, now_ms, priority, required, sql, with_store, Artifact, Label, Result, Store, Suggestion, Ticket, LAST_RUN};
 use crate::due::Order;
+use crate::schedule::Schedule;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -86,6 +87,11 @@ struct TaskRow {
     agent_prompt: String,
     due_position: i64,
     created_at: i64,
+    /// Boards saved before there were any don't have them.
+    #[serde(default)]
+    schedule: Option<Schedule>,
+    #[serde(default)]
+    scheduled_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -228,6 +234,8 @@ impl Contents {
                     agent_prompt: r.get("agent_prompt")?,
                     due_position: r.get("due_position")?,
                     created_at: r.get("created_at")?,
+                    schedule: crate::board::schedule_from_row(r)?,
+                    scheduled_at: r.get("scheduled_at")?,
                 })
             })?,
             runs: all(conn, "SELECT * FROM runs ORDER BY id", |r| {
@@ -270,6 +278,9 @@ impl Contents {
         for task in &self.tasks {
             if task.group_id.is_some_and(|g| groups.get(&g) != Some(&task.space_id)) {
                 return Err("a routine is in a group of another problem space".into());
+            }
+            if let Some(schedule) = &task.schedule {
+                schedule.checked()?;
             }
         }
         for run in &self.runs {
@@ -319,9 +330,10 @@ impl Contents {
             )?;
         }
         for t in &self.tasks {
+            let schedule = t.schedule.as_ref().map(serde_json::to_string).transpose().map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
             tx.execute(
-                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at],
+                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at],
             )?;
         }
         for r in &self.runs {
@@ -594,6 +606,7 @@ mod tests {
         store.set_action_item_labels(item, &[Label { id: "l1".into(), name: "Bug".into(), color: "#EB5757".into() }]).unwrap();
         store.save_action_item(None, "By hand", "", 1).unwrap();
         store.arrange_due(&[other, done]).unwrap();
+        store.set_task_schedule(done, Some(&Schedule { days: vec![7], times: vec!["09:00".into()] })).unwrap();
         (done, other)
     }
 
@@ -631,18 +644,23 @@ mod tests {
     }
 
     #[test]
-    fn reads_boards_from_before_there_were_labels_and_memory() {
+    fn reads_boards_from_before_there_were_labels_memory_and_schedules() {
         let (dir, store) = fixture("no-labels");
         fill(&store);
         let mut before = contents(&store);
         before.action_items.iter_mut().for_each(|item| item.labels.clear());
         before.runs.iter_mut().for_each(|run| run.memory = None);
+        before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at) = (None, None));
         let mut board = serde_json::to_value(&before).unwrap();
         for item in board["actionItems"].as_array_mut().unwrap() {
             item.as_object_mut().unwrap().remove("labels").unwrap();
         }
         for run in board["runs"].as_array_mut().unwrap() {
             run.as_object_mut().unwrap().remove("memory").unwrap();
+        }
+        for task in board["tasks"].as_array_mut().unwrap() {
+            task.as_object_mut().unwrap().remove("schedule").unwrap();
+            task.as_object_mut().unwrap().remove("scheduledAt").unwrap();
         }
         assert_eq!(serde_json::from_value::<Contents>(board).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();

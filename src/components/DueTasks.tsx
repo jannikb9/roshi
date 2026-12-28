@@ -1,9 +1,10 @@
-import { Bot, Check, Compass, GripVertical, History, Maximize2, Minimize2, Play, Scan } from "lucide-react";
+import { Bot, CalendarClock, Check, Compass, GripVertical, History, Maximize2, Minimize2, Play, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { runPrompt } from "../lib/agent";
+import { dayAndTime, scheduleText } from "../lib/schedule";
 import { cn, plural, runState, timeAgo } from "../lib/utils";
 import { focusedSpace, useStore } from "../store";
-import type { DueOrder, DueTask, Run, Task } from "../types";
+import type { DueOrder, DueTask, Run, ScheduledTask, Task } from "../types";
 import { ConnectAgentButton } from "./ConnectAgent";
 import { SaveError } from "./Dialogs";
 import { Markdown, firstLine } from "./Markdown";
@@ -59,6 +60,11 @@ export function DueTasks() {
     const task = taskOf(one.taskId);
     return task ? [{ due: one, index, task }] : [];
   });
+  const scheduled = (due && !("error" in due) ? due.scheduled : []).flatMap((one) => {
+    const task = taskOf(one.taskId);
+    return task ? [{ due: one, task }] : [];
+  });
+  const pausedUntil = due && !("error" in due) ? due.pausedUntil : null;
   const slots = due && !("error" in due) ? due.slots : 0;
   const order = due && !("error" in due) ? due.order : null;
   const withoutPrompt = tasks.filter((t) => !t.agentPrompt && (!inFocus || t.spaceId === inFocus)).length;
@@ -66,10 +72,13 @@ export function DueTasks() {
   const openRuns = [...toReview, ...running];
   const taskId = at && ("taskId" in at ? at.taskId : null);
   const runId = at && ("runId" in at ? at.runId : null);
-  const chosenRun = openRuns.find(({ run }) => run.id === runId || run.taskId === taskId);
   const chosenTask = queue.find(({ task }) => task.id === taskId);
-  const shownRun = chosenRun ?? (chosenTask ? undefined : openRuns[0]);
-  const shownTask = shownRun ? undefined : (chosenTask ?? queue[0]);
+  const chosenScheduled = scheduled.find(({ task }) => task.id === taskId);
+  // One with a schedule can wait for its next time and have reports to review: it's the one you picked.
+  const chosenRun = openRuns.find(({ run }) => run.id === runId || (run.taskId === taskId && !chosenScheduled));
+  const shownRun = chosenRun ?? (chosenTask || chosenScheduled ? undefined : openRuns[0]);
+  const shownScheduled = shownRun || chosenTask ? undefined : (chosenScheduled ?? scheduled[0]);
+  const shownTask = shownRun || shownScheduled ? undefined : (chosenTask ?? queue[0]);
 
   const report = shownRun !== undefined && shownRun.run.completedAt !== null;
   const reading = useStore((s) => s.reading);
@@ -131,6 +140,15 @@ export function DueTasks() {
               </section>
             )}
 
+            {scheduled.length > 0 && (
+              <section className="mb-4">
+                <h2 className={listTitle}>On a schedule</h2>
+                {scheduled.map(({ due, task }) => (
+                  <ScheduledRow key={task.id} due={due} task={task} selected={task === shownScheduled?.task} />
+                ))}
+              </section>
+            )}
+
             <section>
               <div className="flex items-center gap-2 pr-2.5">
                 <h2 className={cn(listTitle, "flex-1")}>Up next</h2>
@@ -153,6 +171,7 @@ export function DueTasks() {
                   {order !== "manual" && " Drag a routine to put them in your own order."}
                 </p>
               )}
+              {pausedUntil && queue.length > 0 && <p className="px-2.5 pb-2 text-[12px] leading-[18px] text-fg-muted">The next one can start {dayAndTime(pausedUntil)}, as you set in Settings.</p>}
               {!due ? (
                 <p className="p-2.5 text-[13px] text-fg-subtle">Reading the queue…</p>
               ) : "error" in due ? (
@@ -188,14 +207,14 @@ export function DueTasks() {
                   })}
                 </ol>
               ) : (
-                <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has an agent prompt and no open run.</p>
+                <p className="p-2.5 text-[13px] text-fg-subtle">The queue is empty. A routine is in it while it has an agent prompt, no schedule and no open run.</p>
               )}
             </section>
 
             <div className="mt-4 max-w-[70ch] px-2.5 text-[12px] leading-[18px] text-fg-subtle">
               {withoutPrompt > 0 && (
                 <p className="mb-1.5">
-                  {plural(withoutPrompt, "routine")} without an agent prompt {withoutPrompt === 1 ? "is" : "are"} never in the queue.
+                  {plural(withoutPrompt, "routine")} without an agent prompt never {withoutPrompt === 1 ? "runs" : "run"}.
                 </p>
               )}
               <p>
@@ -222,7 +241,8 @@ export function DueTasks() {
               }
             />
           )}
-          {shownTask && <TaskDetail key={shownTask.task.id} {...shownTask} slots={slots} doNext={() => void arrange([shownTask.task.id, ...all.map((t) => t.taskId).filter((id) => id !== shownTask.task.id)])} />}
+          {shownScheduled && <TaskDetail key={shownScheduled.task.id} {...shownScheduled} why={scheduledWhy(shownScheduled.due)} />}
+          {shownTask && <TaskDetail key={shownTask.task.id} {...shownTask} why={queuedWhy(shownTask.index, slots)} doNext={shownTask.index === 0 ? undefined : () => void arrange([shownTask.task.id, ...all.map((t) => t.taskId).filter((id) => id !== shownTask.task.id)])} />}
         </section>
         <SaveError />
       </div>
@@ -263,7 +283,7 @@ function OpenRuns() {
   const set = useStore((s) => s.set);
   if (open === null) return null;
   return (
-    <Tooltip label={`A run is open while it's in progress and until you've reviewed it. At the limit, agents get no new routine. Runs expire after ${expiryText(settings.runExpiryMinutes)}.`}>
+    <Tooltip label={`A run is open while it's in progress and until you've reviewed it. At the limit, agents get nothing from the queue. Routines on a schedule don't count. Runs expire after ${expiryText(settings.runExpiryMinutes)}.`}>
       <Button className="text-fg-subtle" onClick={() => set({ settingsOf: "general" })}>
         {settings.runLimit <= 12 && (
           <span aria-hidden className="flex gap-[3px]">
@@ -293,6 +313,29 @@ function RunRow({ run, task, selected, children }: { run: Run; task: Task; selec
       </span>
       <span className="shrink-0 text-right text-[12px] leading-[18px] text-fg-subtle">{children}</span>
     </button>
+  );
+}
+
+/** A task with times of its own: when it's due, or that it is. */
+function ScheduledRow({ due, task, selected }: { due: ScheduledTask; task: Task; selected: boolean }) {
+  const set = useStore((s) => s.set);
+  return (
+    <div className="relative">
+      <button type="button" data-row aria-current={selected} onClick={() => set({ dueAt: { taskId: task.id } })} className={cn(row, "pr-24", rowLook(selected))}>
+        <span className="grid h-[18px] w-6 shrink-0 place-items-center">
+          <CalendarClock className={cn("size-4", due.due ? "text-accent" : "text-fg-subtle")} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="mb-0.5 block text-[13px] leading-[18px] font-medium break-words text-fg">{task.title}</span>
+          <TaskPlace task={task} />
+          <span className="tabular mt-0.5 block text-[12px] leading-[18px] text-fg-subtle">
+            {due.due ? <span className="text-accent">Due since {dayAndTime(due.at)}</span> : `Next ${dayAndTime(due.at)}`}
+            {` · ${due.lastRunAt === null ? "Never run" : `Ran ${ago(due.lastRunAt)}`}`}
+          </span>
+        </span>
+      </button>
+      <RunButton task={task} variant="outline" className="absolute top-1.5 right-2 bg-bg" />
+    </div>
   );
 }
 
@@ -380,6 +423,8 @@ function Review({ run }: { run: Run }) {
   const limit = useStore((s) => s.settings.runLimit);
   const next = useStore((s) => {
     if (!s.due || "error" in s.due || s.due.open > limit) return undefined;
+    // Those of a task with a schedule don't take up room.
+    if (s.tasks.find((t) => t.id === run.taskId)?.schedule) return undefined;
     const id = s.due.tasks[s.due.slots]?.taskId;
     return s.tasks.find((t) => t.id === id)?.title;
   });
@@ -400,8 +445,15 @@ function Review({ run }: { run: Run }) {
   );
 }
 
-/** A task that waits for an agent: why it's where it is, what the agent is told, and how it went before. */
-function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: Task; index: number; slots: number; doNext: () => void }) {
+const queuedWhy = (index: number, slots: number) =>
+  index >= slots
+    ? `Number ${index + 1} in line. It waits until fewer runs are open.`
+    : `${index === 0 ? "The next agent that asks gets this routine." : `An agent gets it after ${plural(index, "other")}.`}`;
+
+const scheduledWhy = ({ due, at }: ScheduledTask) => (due ? `Due since ${dayAndTime(at)}. It starts when an agent next asks.` : `It's due next ${dayAndTime(at)}.`);
+
+/** A task that waits for an agent: why it's where it is, what the agent is told, and how it went before. `doNext` is for one that isn't next in the queue. */
+function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why: string; doNext?: () => void }) {
   const set = useStore((s) => s.set);
   const focusSpace = useStore((s) => s.focusSpace);
   const showBoard = useStore((s) => s.showBoard);
@@ -409,17 +461,19 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
   const runs = allRuns.filter((r) => r.taskId === task.id);
   // As the next agent gets it: what the run handed in last left, of those that left any.
   const memory = runs.filter((r) => r.memory).sort((a, b) => b.completedAt! - a.completedAt!)[0]?.memory;
-  const why =
-    index >= slots
-      ? `Number ${index + 1} in line. It waits until fewer runs are open.`
-      : `In the queue. ${index === 0 ? "The next agent that asks gets this routine." : `An agent gets it after ${plural(index, "other")}.`}`;
   const title = "text-[13px] font-semibold text-fg";
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-7">
         <h2 className="selectable mb-1.5 text-[16px] leading-[22px] font-semibold break-words text-fg">{task.title}</h2>
         <TaskPlace task={task} />
-        <p className="mt-4 max-w-[62ch] text-[13px] leading-5 text-fg-muted">
+        <div className="mt-4 flex items-center justify-between">
+          <h3 className={title}>{task.schedule ? scheduleText(task.schedule) : "In the queue"}</h3>
+          <Button className="text-fg-subtle" onClick={() => set({ scheduleOf: task.id })}>
+            <CalendarClock className="size-3.5" /> {task.schedule ? "Change" : "Set a schedule"}
+          </Button>
+        </div>
+        <p className="max-w-[62ch] text-[13px] leading-5 text-fg-muted">
           {why}
           {due.explores && " It's on top to try what hasn't run in the longest time."}
         </p>
@@ -459,7 +513,7 @@ function TaskDetail({ due, task, index, slots, doNext }: { due: DueTask; task: T
         >
           <Scan className="size-3.5" /> Show on board
         </Button>
-        {index > 0 && (
+        {doNext && (
           <Button variant="outline" onClick={doNext}>
             Do this next
           </Button>
