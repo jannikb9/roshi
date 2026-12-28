@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Plus, RefreshCw, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { cn, timeAgo } from "../lib/utils";
 import { linearIn, useStore } from "../store";
 import type { ActionItem, Label, LinearConnection, TeamLabel } from "../types";
@@ -58,6 +58,22 @@ function LabelMenu({ item, linear }: { item: ActionItem; linear: LinearConnectio
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  // Where the button was among the labels when the menu opened. Each one picked moves the button, and the menu stays.
+  const anchor = useRef<{ contextElement: Element; getBoundingClientRect: () => DOMRect }>(null!);
+  const hold = () => {
+    const row = button.current!.parentElement!;
+    const { x, y, width, height } = button.current!.getBoundingClientRect();
+    const from = row.getBoundingClientRect();
+    anchor.current = {
+      // Tells the menu what it scrolls with.
+      contextElement: row,
+      getBoundingClientRect: () => {
+        const now = row.getBoundingClientRect();
+        return new DOMRect(now.x + x - from.x, now.y + y - from.y, width, height);
+      },
+    };
+  };
   const words = filter.trim().toLowerCase();
   const listed = linear.labels.filter((l) => `${l.group?.name ?? ""} ${l.name}`.toLowerCase().includes(words));
 
@@ -76,13 +92,15 @@ function LabelMenu({ item, linear }: { item: ActionItem; linear: LinearConnectio
     <Popover.Root
       open={open}
       onOpenChange={(to) => {
+        if (to) hold();
         setOpen(to);
         setFilter("");
         if (to) void freshen(workspace);
       }}
     >
+      <Popover.Anchor virtualRef={anchor} />
       <Popover.Trigger asChild>
-        <Button className={cn("h-6 px-2 text-fg-subtle", item.labels.length ? "-ml-1" : "-ml-2")}>
+        <Button ref={button} className={cn("h-6 px-2 text-fg-subtle", item.labels.length ? "-ml-1" : "-ml-2")}>
           <Plus className="size-3.5" /> Add label
         </Button>
       </Popover.Trigger>
