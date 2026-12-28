@@ -35,6 +35,8 @@ export function Editable({
   const [text, setText] = useState(value);
   const dropped = useRef(false);
   const from = useRef<HTMLDivElement>(null);
+  // As it was here last. `value` can change meanwhile, as when a run takes a message, and what nobody touched mustn't undo that.
+  const before = useRef(value);
 
   useEffect(() => {
     if (!focus) return;
@@ -50,7 +52,9 @@ export function Editable({
 
   const save = () => {
     const next = multiline ? text.trim() : text.replace(/\s+/g, " ").trim();
-    if (next !== value && (multiline || next)) onSave(next);
+    if (next === before.current || (!multiline && !next)) return;
+    before.current = next;
+    onSave(next);
   };
   const leave = (to: EventTarget | null) => {
     if (to instanceof Element && to.closest("[data-editor]")?.contains(from.current)) return;

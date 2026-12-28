@@ -83,6 +83,8 @@ export interface Task {
   notes?: string;
   /** How an agent does it. The board only says whether there is one: it's read and written in its own dialog. */
   agentPrompt?: string;
+  /** What you want to tell its next run, in Markdown, and only that one: it moves there when the run starts. Often empty. */
+  message: string;
   /** When it's due, or `null` while it's in the queue instead. */
   schedule: Schedule | null;
   /** Whether agents don't get it for now, with all it has kept for later. */
@@ -112,6 +114,8 @@ export interface Run {
   taskId: string;
   /** The model that did it, by its id. */
   model: string;
+  /** What you told this run alone, in Markdown, or empty. */
+  message: string;
   /** What came out, in Markdown. Empty while it's in progress. */
   result: string;
   startedAt: number;
@@ -236,7 +240,7 @@ export type Editing = { id: string; fresh?: boolean } & (
   | { type: "space"; field: "name" | "question" }
   | { type: "area" }
   | { type: "note" }
-  | { type: "task"; field: "title" | "notes" }
+  | { type: "task"; field: "title" | "notes" | "message" }
 );
 
 export type Focus = { type: "board" } | { type: "space"; id: string } | { type: "item"; id: string };

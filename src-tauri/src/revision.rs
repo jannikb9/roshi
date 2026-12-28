@@ -105,6 +105,8 @@ struct TaskRow {
     scheduled_at: Option<i64>,
     #[serde(default)]
     disabled: bool,
+    #[serde(default)]
+    message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -121,6 +123,8 @@ struct RunRow {
     /// Boards saved before there was any don't have it.
     #[serde(default)]
     memory: Option<String>,
+    #[serde(default)]
+    message: String,
     artifacts: Vec<Artifact>,
     suggestions: Vec<Suggestion>,
 }
@@ -254,6 +258,7 @@ impl Contents {
                     schedule: crate::board::schedule_from_row(r)?,
                     scheduled_at: r.get("scheduled_at")?,
                     disabled: r.get("disabled")?,
+                    message: r.get("message")?,
                 })
             })?,
             runs: all(conn, "SELECT * FROM runs ORDER BY id", |r| {
@@ -268,6 +273,7 @@ impl Contents {
                     reviewed_at: r.get("reviewed_at")?,
                     useful: r.get("useful")?,
                     memory: r.get("memory")?,
+                    message: r.get("message")?,
                     artifacts: artifacts.remove(&id).unwrap_or_default(),
                     suggestions: suggestions.remove(&id).unwrap_or_default(),
                 })
@@ -354,14 +360,14 @@ impl Contents {
         for t in &self.tasks {
             let schedule = t.schedule.as_ref().map(serde_json::to_string).transpose().map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
             tx.execute(
-                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at, disabled) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at, t.disabled],
+                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at, disabled, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at, t.disabled, t.message],
             )?;
         }
         for r in &self.runs {
             tx.execute(
-                "INSERT INTO runs (id, task_id, model, result, started_at, completed_at, reviewed_at, useful, memory) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![r.id, r.task_id, r.model, r.result, r.started_at, r.completed_at, r.reviewed_at, r.useful, r.memory],
+                "INSERT INTO runs (id, task_id, model, result, started_at, completed_at, reviewed_at, useful, memory, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![r.id, r.task_id, r.model, r.result, r.started_at, r.completed_at, r.reviewed_at, r.useful, r.memory, r.message],
             )?;
             for a in &r.artifacts {
                 tx.execute("INSERT INTO artifacts (run_id, name, content) VALUES (?1, ?2, ?3)", params![r.id, a.name, a.content])?;
@@ -630,6 +636,7 @@ mod tests {
         store.arrange_due(&[other, done]).unwrap();
         store.set_task_schedule(done, Some(&Schedule { days: vec![7], times: vec!["09:00".into()] })).unwrap();
         store.set_task_disabled(done, true).unwrap();
+        store.set_task_message(done, "Skip phones").unwrap();
         store.arrange(&[Position { id: space, x: -40, y: 80 }], &[]).unwrap();
         store.save_note(None, "Ask support", "amber", 5, -6).unwrap();
         (done, other)
@@ -674,8 +681,8 @@ mod tests {
         fill(&store);
         let mut before = contents(&store);
         before.action_items.iter_mut().for_each(|item| item.labels.clear());
-        before.runs.iter_mut().for_each(|run| run.memory = None);
-        before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled) = (None, None, false));
+        before.runs.iter_mut().for_each(|run| (run.memory, run.message) = (None, String::new()));
+        before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled, task.message) = (None, None, false, String::new()));
         before.spaces.iter_mut().for_each(|space| (space.x, space.y, space.position) = (None, None, 0));
         before.notes.clear();
         let mut board = serde_json::to_value(&before).unwrap();
@@ -690,11 +697,13 @@ mod tests {
         }
         for run in board["runs"].as_array_mut().unwrap() {
             run.as_object_mut().unwrap().remove("memory").unwrap();
+            run.as_object_mut().unwrap().remove("message").unwrap();
         }
         for task in board["tasks"].as_array_mut().unwrap() {
             task.as_object_mut().unwrap().remove("schedule").unwrap();
             task.as_object_mut().unwrap().remove("scheduledAt").unwrap();
             task.as_object_mut().unwrap().remove("disabled").unwrap();
+            task.as_object_mut().unwrap().remove("message").unwrap();
         }
         assert_eq!(serde_json::from_value::<Contents>(board).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();

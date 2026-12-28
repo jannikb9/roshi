@@ -1,4 +1,4 @@
-import { Bot, BotOff, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, Power, PowerOff } from "lucide-react";
+import { Bot, BotOff, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { scheduleText } from "../lib/schedule";
 import { cn, runState } from "../lib/utils";
@@ -52,6 +52,7 @@ function placeAt(x: number, y: number, task: Task): Place | null {
 const card = "flex items-start gap-2 rounded-lg border bg-bg px-3 py-2.5 text-left";
 const title = "text-[13px] leading-[18px] font-medium text-fg";
 const notes = "mt-1 text-[12px] leading-[17px] text-fg-subtle";
+const message = "mt-1.5 gap-1.5 text-[12px] leading-[17px]";
 const marker = "flex items-center gap-1 text-[11px] leading-4 hover:text-fg";
 
 /** A task that was created and that nothing has worked on. Clicking it writes in it, dragging it moves it to another group. */
@@ -79,7 +80,7 @@ export function TaskCard({ task }: { task: Task }) {
     if (on.closest("[data-due]")) return showDue({ taskId: task.id });
     const todo = on.closest<HTMLElement>("[data-todo]")?.dataset.todo;
     if (todo) return showActions(todo);
-    edit({ type: "task", id: task.id, field: on.closest("[data-notes]") ? "notes" : "title" });
+    edit({ type: "task", id: task.id, field: on.closest("[data-notes]") ? "notes" : on.closest("[data-message]") ? "message" : "title" });
   };
   return (
     <div className="group/task relative">
@@ -129,6 +130,12 @@ function TaskText({ task }: { task: Task }) {
             <Markdown text={task.notes} className={cn(notes, "line-clamp-3")} />
           </span>
         )}
+        {task.message && (
+          <span data-message className={cn(message, "flex text-fg-muted")}>
+            <MessageSquare role="img" aria-label="Message for the next run" className="mt-0.5 size-3.5 shrink-0 text-accent" />
+            <Markdown text={task.message} className="line-clamp-3 min-w-0 flex-1" />
+          </span>
+        )}
         <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 empty:hidden">
           {open ? (
             <span data-run={open.id} className={cn(marker, "text-accent")}>
@@ -164,9 +171,10 @@ function TaskText({ task }: { task: Task }) {
 }
 
 /** The card with its title and details to write in, and on its left the way to its instructions. */
-function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "notes"; fresh?: boolean }) {
+function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "notes" | "message"; fresh?: boolean }) {
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateTask);
+  const tell = useStore((s) => s.setTaskMessage);
   const set = useStore((s) => s.set);
   const done = () => edit(null);
   const label = task.agentPrompt ? "Edit instructions" : "Add instructions";
@@ -191,17 +199,22 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
       <div className="flex min-w-0 flex-1 flex-col">
         <Editable label="Routine" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
         <Editable label="Details" value={task.notes ?? ""} multiline placeholder="Add details" focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
+        <div className={cn(message, "flex text-fg-muted")}>
+          <MessageSquare aria-hidden className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
+          <Editable label="Message for the next run" value={task.message} multiline placeholder="Add a message for the next run" focus={field === "message"} onSave={(text) => void tell(task.id, text)} onDone={done} className="min-w-0 flex-1" />
+        </div>
       </div>
     </div>
   );
 }
 
-/** What a task can have done to it besides writing in it: its instructions, its schedule, its history, disabling it, the other way to move it, and deleting it. */
+/** What a task can have done to it besides writing in it: its instructions, a message for its next run, its schedule, its history, disabling it, the other way to move it, and deleting it. */
 function TaskMenu({ task }: { task: Task }) {
   const areas = useStore((s) => s.areas);
   const update = useStore((s) => s.updateTask);
   const remove = useStore((s) => s.deleteTask);
   const disable = useStore((s) => s.setTaskDisabled);
+  const edit = useStore((s) => s.edit);
   const set = useStore((s) => s.set);
   const hasRuns = useStore((s) => s.runs.some((r) => r.taskId === task.id));
   const groups = areas.filter((a) => a.spaceId === task.spaceId && a.id !== task.areaId);
@@ -229,6 +242,17 @@ function TaskMenu({ task }: { task: Task }) {
             >
               <Bot className="size-3.5" />
               {task.agentPrompt ? "Edit instructions" : "Add instructions"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                edit({ type: "task", id: task.id, field: "message" });
+              }}
+              className={item}
+            >
+              <MessageSquare className="size-3.5" />
+              Message for the next run
             </button>
             <button
               type="button"

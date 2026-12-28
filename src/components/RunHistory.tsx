@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import type { Run, Suggestion, Task } from "../types";
 import { SaveError, Sheet } from "./Dialogs";
 import { Markdown } from "./Markdown";
+import { NextMessage } from "./NextMessage";
 import { byPriority, PriorityTag } from "./Priority";
 import { Button, IconButton } from "./ui";
 
@@ -169,7 +170,7 @@ function Tabs({ active, children }: { active: string; children: ReactNode }) {
   );
 }
 
-/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. The report's other sections have one too, which scrolls to them. A `footer` takes the place of the button that marks it as reviewed. `wide` is for when it has the whole width, and `tools` go after its buttons. */
+/** A run in full. Its result and each of its artifacts are tabs, so that a website gets all the room there is. The report's other sections have one too, which scrolls to them. While it waits for your review, you can tell the next run something. A `footer` takes the place of the button that marks it as reviewed. `wide` is for when it has the whole width, and `tools` go after its buttons. */
 export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: Task; footer?: ReactNode; wide?: boolean; tools?: ReactNode }) {
   // Lines that go on across the whole window are hard to read, so text stops before that. Pages don't.
   const column = cn("transition-[max-width] duration-300 ease-out motion-reduce:transition-none", wide ? "max-w-[110ch]" : "max-w-[70ch]");
@@ -256,8 +257,14 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
         <iframe key={artifact} title={artifact} src={api.artifactUrl(run.id, artifact)} sandbox="allow-scripts" className={cn("min-h-0 w-full flex-1 bg-white", !footer && "rounded-br-xl")} />
       ) : (
         <div ref={scroller} onScroll={onScroll} className="selectable min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px] leading-5 text-fg-muted">
+          {run.message && (
+            <section className={cn("mb-5", column)}>
+              <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-fg-faint uppercase select-none">Your message to this run</h3>
+              <Markdown links text={run.message} className="rounded-lg border border-border-subtle bg-bg px-3 py-2.5 text-[12px] leading-[18px]" />
+            </section>
+          )}
           {state === "expired" ? (
-            <span className="text-fg-subtle">It wasn't handed in within {expiryText(expiry)}, so it expired and its routine is due again. The agent can still hand it in.</span>
+            <span className="text-fg-subtle">It wasn't handed in within {expiryText(expiry)}, so it expired and its routine is due again. The agent can still hand it in.{run.message && " Until then, your message goes to the next run too."}</span>
           ) : run.completedAt === null ? (
             <span className="text-fg-subtle">The result is here once the run is completed.</span>
           ) : (
@@ -279,6 +286,7 @@ export function RunDetail({ run, task, footer, wide, tools }: { run: Run; task: 
           )}
         </div>
       )}
+      {state === "review" && <NextMessage task={task} className="border-t border-border-subtle px-5 py-3" />}
       {footer}
     </div>
   );

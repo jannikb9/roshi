@@ -9,6 +9,7 @@ import { ConnectAgentButton } from "./ConnectAgent";
 import { SaveError } from "./Dialogs";
 import { Markdown, firstLine } from "./Markdown";
 import { expiryText, RunDetail, RunIcon, UsefulMark } from "./RunHistory";
+import { NextMessage } from "./NextMessage";
 import { Ghost, useDrag } from "./useDrag";
 import { Button, IconButton, Tooltip } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
@@ -503,6 +504,7 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
         ) : (
           <p className="text-[13px] text-fg-subtle">None. An agent goes by the title and details.</p>
         )}
+        <NextMessage task={task} className="mt-5" />
         {memory && (
           <>
             <h3 className={cn(title, "mt-6 mb-0.5")}>Memory</h3>

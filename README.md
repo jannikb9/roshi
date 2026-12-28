@@ -29,6 +29,7 @@ One scheduled prompt is fine. With ten, you get ten schedules, reports scattered
 
 - **One schedule, many routines.** The agent asks Roshi what's next. Smart order prefers routines that led to tasks lately and those that have waited long. You can also order them yourself, or give one its own days and times.
 - **Each run knows where the last one stopped.** An agent leaves a short memory for the routine's next run, such as which recordings it already watched.
+- **You can steer the next run.** Leave a message on a routine or while you review its report. Only the next run gets it, and the instructions stay as they are.
 - **It stops when you're behind.** Once five runs are open, the queue waits until you review one. You can change that number. Routines with their own times still run.
 - **Reports become work.** Each can suggest tasks with a priority. Keep one with a click, and turn it into a Linear ticket if you use Linear.
 

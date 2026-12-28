@@ -171,6 +171,8 @@ interface State {
   setDueOrder: (order: DueOrder) => Promise<void>;
   /** Gives a task times of its own, or with `null` puts it in the queue. */
   setTaskSchedule: (id: string, schedule: Schedule | null) => Promise<void>;
+  /** What to tell a task's next run, and only that one. */
+  setTaskMessage: (id: string, message: string) => Promise<void>;
   /** Keeps a task from agents, or gives it back to them. */
   setTaskDisabled: (id: string, disabled: boolean) => Promise<void>;
   /** Reads the settings of a workspace that isn't open. */
@@ -612,9 +614,9 @@ export const useStore = create<State>((set, get) => {
       if (waiting >= 0 && tasks.filter((t) => t.status === "running").length < MAX_RUNNING) {
         if (open < s.limit) {
           const next = tasks[waiting];
-          tasks[waiting] = { ...next, status: "running" };
+          tasks[waiting] = { ...next, status: "running", message: "" };
           log.push(entry(next.runner ?? "claude", "roshi routine next", next.title, sessionOf(next)));
-          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], result: "", startedAt: now, completedAt: null, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }, ...runs];
+          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], message: next.message, result: "", startedAt: now, completedAt: null, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }, ...runs];
         } else {
           holding = true;
           if (!s.holding) {
@@ -833,6 +835,7 @@ export const useStore = create<State>((set, get) => {
     }
   },
   setTaskSchedule: (id, schedule) => update("tasks", id, { schedule }, () => api.setTaskSchedule(id, schedule)),
+  setTaskMessage: (id, message) => update("tasks", id, { message }, () => api.setTaskMessage(id, message)),
   setTaskDisabled: (id, disabled) => update("tasks", id, { disabled }, () => api.setTaskDisabled(id, disabled)),
   updateTask: (id, change) => update("tasks", id, change, (task) => api.saveTask(id, task)),
   deleteSpace: async (id) => {

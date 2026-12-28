@@ -15,7 +15,8 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
 
   roshi routine next --model <model> [--workspace <number>] [--json]
       Starts a run of the next routine and prints what to do, with the run's number and what the
-      routine's topic is about. If earlier runs of the routine left a memory, it prints that too.
+      routine's topic is about. If the user left a message for this run, or earlier
+      runs a memory, it prints that too.
       A routine whose scheduled time has come goes first, then the one on top of the queue.
       Prints that nothing is due when no scheduled time has come and the queue has nothing to give: as many
       runs are open as you allow, every routine in it has an open run, or the last one started too
@@ -197,11 +198,13 @@ fn hand_out(store: &Store, workspace: i64, task: &Task, run: &Run, json: bool) -
             "task": routine,
             "problemSpace": { "name": space, "description": description },
             "group": group,
+            // For this run alone, unlike the prompt and the notes.
+            "message": Some(&run.message).filter(|m| !m.is_empty()),
             "memory": memory,
         });
         println!("{brief}");
     } else {
-        println!("{}", brief(task, &run_name(workspace, run.id), &space, &description, group.as_deref(), memory.as_deref()));
+        println!("{}", brief(task, &run_name(workspace, run.id), &space, &description, group.as_deref(), &run.message, memory.as_deref()));
     }
     Ok(())
 }
@@ -216,8 +219,8 @@ fn whereabouts(store: &Store, task: &Task) -> Result<(String, String, Option<Str
     Ok((space, description, group))
 }
 
-/// What an agent reads: what the task is about, how to do it, what earlier runs left for it, and how to hand it in.
-fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&str>, memory: Option<&str>) -> String {
+/// What an agent reads: what the task is about, how to do it, what you told this run, what earlier runs left for it, and how to hand it in.
+fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&str>, message: &str, memory: Option<&str>) -> String {
     let mut text = format!("Run {run} of “{}”\n", task.title);
     text += &format!("Topic: {space}\n");
     if let Some(group) = group {
@@ -231,6 +234,9 @@ fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&
     }
     if !task.notes.is_empty() {
         text += &format!("\nDetails:\n{}\n", task.notes);
+    }
+    if !message.is_empty() {
+        text += &format!("\nMessage from the user, for this run only:\n{message}\n");
     }
     if let Some(memory) = memory {
         text += &format!("\nMemory, which earlier runs of this routine left for you:\n{memory}\n");
@@ -379,7 +385,7 @@ mod tests {
             let task = store.save_task(None, space_id, None, "Chart", "", prompt).unwrap();
             let run = store.start_run(task.id, "model").unwrap();
             let (space, description, group) = whereabouts(&store, &task).unwrap();
-            brief(&task, &run_name(FIRST, run.id), &space, &description, group.as_deref(), None)
+            brief(&task, &run_name(FIRST, run.id), &space, &description, group.as_deref(), "", None)
         };
         let text = read(space.id, "Make a chart.");
         assert!(text.contains("Topic: Activation\n\nAbout the topic:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
@@ -400,15 +406,17 @@ mod tests {
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
         let task = store.save_task(None, space, None, "Watch", "", "Watch ten.").unwrap();
         let run = store.start_run(task.id, "model").unwrap();
-        let text = brief(&task, &run_name(2, run.id), "A", "", None, None);
+        let text = brief(&task, &run_name(2, run.id), "A", "", None, "", None);
         // As it has to be handed in, or the result would go to the first workspace.
         assert!(text.starts_with("Run 2-1 of") && text.contains("roshi routine done 2-1 --result"), "{text}");
         assert!(!text.contains("earlier runs") && text.contains("--memory memory.md. If it needs nothing"), "{text}");
-        let text = brief(&task, "2-1", "A", "", None, Some("Watched: s1"));
-        assert!(!text.contains("--nothing-new"), "{text}");
+        let text = brief(&task, "2-1", "A", "", None, "", Some("Watched: s1"));
+        assert!(!text.contains("--nothing-new") && !text.contains("Message from"), "{text}");
+        let told = brief(&task, "2-1", "A", "", None, "Skip phones", Some("Watched: s1"));
+        assert!(told.contains("Watch ten.\n\nMessage from the user, for this run only:\nSkip phones\n\nMemory, which"), "{told}");
         let schedule = crate::schedule::Schedule { days: vec![7], times: vec!["09:00".into()] };
         let scheduled = store.set_task_schedule(task.id, Some(&schedule)).unwrap();
-        let handed = brief(&scheduled, "2-1", "A", "", None, None);
+        let handed = brief(&scheduled, "2-1", "A", "", None, "", None);
         assert!(handed.ends_with("roshi routine done 2-1 --nothing-new"), "{handed}");
         assert!(text.contains("left for you:\nWatched: s1\n\nWhen it's done") && text.contains("It replaces the memory above"), "{text}");
         drop(store);

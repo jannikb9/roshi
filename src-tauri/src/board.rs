@@ -75,6 +75,8 @@ pub struct Task {
     pub notes: String,
     /// How an agent does it, or nothing.
     pub agent_prompt: String,
+    /// What you want to tell its next run, and only that one: see `begin_run`. Often nothing.
+    pub message: String,
     /// When it's due, or nothing while it's in the queue instead.
     pub schedule: Option<Schedule>,
     /// Whether agents don't get it for now, with all it has kept for later.
@@ -89,6 +91,8 @@ pub struct Run {
     pub task_id: i64,
     /// The model that did it, by its id.
     pub model: String,
+    /// What you told this run alone, in Markdown, or nothing.
+    pub message: String,
     /// What came out, in Markdown. Empty while it's in progress.
     pub result: String,
     pub started_at: i64,
@@ -202,6 +206,7 @@ pub(crate) fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         title: row.get("title")?,
         notes: row.get("notes")?,
         agent_prompt: row.get("agent_prompt")?,
+        message: row.get("message")?,
         schedule: schedule_from_row(row)?,
         disabled: row.get("disabled")?,
     })
@@ -212,6 +217,7 @@ pub(crate) fn run_from_row(row: &Row) -> rusqlite::Result<Run> {
         id: row.get("id")?,
         task_id: row.get("task_id")?,
         model: row.get("model")?,
+        message: row.get("message")?,
         result: row.get("result")?,
         started_at: row.get("started_at")?,
         completed_at: row.get("completed_at")?,
@@ -292,7 +298,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 13] = [
+const UPGRADES: [&str; 14] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -337,6 +343,9 @@ const UPGRADES: [&str; 13] = [
     // Where a topic comes in the sidebar: so far, as they were created.
     "ALTER TABLE spaces ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
     UPDATE spaces SET position = id;",
+    // What you tell a task's next run. It moves to that run when it starts.
+    "ALTER TABLE tasks ADD COLUMN message TEXT NOT NULL DEFAULT '';
+    ALTER TABLE runs ADD COLUMN message TEXT NOT NULL DEFAULT '';",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -361,21 +370,32 @@ fn upgrade(conn: &Connection) -> rusqlite::Result<()> {
 /// out twice, even once the run that had it is gone.
 pub(crate) const LAST_RUN: &str = "last_run";
 
-/// `Store::start_run`, in a transaction that's already open.
+/// `Store::start_run`, in a transaction that's already open. The run takes the message that waits for
+/// it, so that the one after doesn't get it too. If the run before was given up on, this one is in its
+/// place, and gets what that one was told as well.
 pub(crate) fn begin_run(conn: &Connection, task_id: i64, model: &str) -> Result<Run> {
     let model = required(model, "The model")?;
+    let before: Option<String> = sql(conn
+        .query_row(
+            "SELECT message FROM runs WHERE id = (SELECT MAX(id) FROM runs WHERE task_id = ?1) AND completed_at IS NULL",
+            [task_id],
+            |r| r.get(0),
+        )
+        .optional())?;
+    let waiting: Option<String> = sql(conn.query_row("SELECT message FROM tasks WHERE id = ?1", [task_id], |r| r.get(0)).optional())?;
+    let message = [before, waiting].into_iter().flatten().filter(|m| !m.is_empty()).collect::<Vec<_>>().join("\n\n");
     let started = conn.query_row(
-        "INSERT INTO runs (id, task_id, model, started_at)
+        "INSERT INTO runs (id, task_id, model, started_at, message)
         SELECT 1 + MAX(
             COALESCE((SELECT MAX(id) FROM runs), 0),
             COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?4), 0)
-        ), id, ?2, ?3 FROM tasks WHERE id = ?1 RETURNING *",
-        params![task_id, model, now_ms(), LAST_RUN],
+        ), id, ?2, ?3, ?5 FROM tasks WHERE id = ?1 RETURNING *",
+        params![task_id, model, now_ms(), LAST_RUN, message],
         run_from_row,
     );
     let run = sql(started.optional())?.ok_or("That routine is gone")?;
     sql(conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![LAST_RUN, run.id.to_string()]))?;
-    sql(conn.execute(&format!("UPDATE tasks SET due_position = {LAST} WHERE id = ?1"), [task_id]))?;
+    sql(conn.execute(&format!("UPDATE tasks SET due_position = {LAST}, message = '' WHERE id = ?1"), [task_id]))?;
     Ok(run)
 }
 
@@ -666,6 +686,13 @@ impl Store {
         sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
     }
 
+    /// Keeps what to tell a task's next run, in place of what there was. Apart from `save_task`, so that
+    /// changing something else doesn't bring back a message that a run took meanwhile.
+    pub fn set_task_message(&self, id: i64, message: &str) -> Result<Task> {
+        let saved = self.conn.query_row("UPDATE tasks SET message = ?2 WHERE id = ?1 RETURNING *", params![id, message.trim()], task_from_row);
+        sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
+    }
+
     /// Starts a run of a task by `model`. Among the due tasks in your own order, it then comes last, as
     /// in a queue: otherwise the one on top would be run again and again.
     pub fn start_run(&self, task_id: i64, model: &str) -> Result<Run> {
@@ -943,6 +970,11 @@ pub async fn set_task_schedule(workspace: i64, id: i64, schedule: Option<Schedul
 }
 
 #[tauri::command]
+pub async fn set_task_message(workspace: i64, id: i64, message: String) -> Result<Task> {
+    with_store(workspace, move |s| s.set_task_message(id, &message)).await
+}
+
+#[tauri::command]
 pub async fn set_task_disabled(workspace: i64, id: i64, disabled: bool) -> Result<Task> {
     with_store(workspace, move |s| s.set_task_disabled(id, disabled)).await
 }
@@ -1159,7 +1191,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE tasks DROP COLUMN message; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE runs DROP COLUMN message; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
@@ -1300,6 +1332,31 @@ mod tests {
         // What's to be done outlives the task it came from.
         store.delete_task(task).unwrap();
         assert_eq!(store.board().unwrap().action_items, [ActionItem { suggestion_id: None, ..again }, by_hand]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_message_goes_to_the_next_run_alone() {
+        let (dir, store) = fixture("message");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = store.save_task(None, space, None, "Watch", "", "").unwrap().id;
+        let waiting = || store.board().unwrap().tasks[0].message.clone();
+        store.set_task_message(task, " Skip phones ").unwrap();
+        // Changing something else leaves it.
+        store.save_task(Some(task), space, None, "Watch ten", "", "").unwrap();
+        assert_eq!(waiting(), "Skip phones");
+        let first = store.start_run(task, "m").unwrap();
+        assert_eq!((first.message.as_str(), waiting().as_str()), ("Skip phones", ""));
+
+        // The first was given up on, so its message isn't lost, and one written meanwhile comes after it.
+        store.set_task_message(task, "Only May").unwrap();
+        let second = store.start_run(task, "m").unwrap();
+        assert_eq!(second.message, "Skip phones\n\nOnly May");
+        store.complete_run(second.id, "Done", &[], &[], None).unwrap();
+        assert_eq!(store.start_run(task, "m").unwrap().message, "");
+        // It stays with the run it was for.
+        assert!(store.board().unwrap().runs.iter().any(|r| r.id == second.id && r.message == second.message));
+        assert!(store.set_task_message(99, "Hi").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -54,7 +54,7 @@ const task = (
   status: Task["status"],
   [done, total, unit]: [number, number, string],
   emits: Emit[] = [],
-): Omit<Task, "spaceId" | "schedule" | "disabled"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
+): Omit<Task, "spaceId" | "message" | "schedule" | "disabled"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
 
 const sampleTasks = [
   // Checkout
@@ -179,6 +179,7 @@ export const tasks: Task[] = sampleTasks.map((task) => ({
   ...task,
   spaceId: areas.find((a) => a.id === task.areaId)!.spaceId,
   agentPrompt: ["t13", "t14"].includes(task.id) ? "" : `Sample prompt: ${task.title.toLowerCase()}.`,
+  message: task.id === "t11" ? "Only orders with **two or more items** this time." : "",
   schedule: task.id === "t9" ? { days: [7], times: ["09:00"] } : task.id === "t3" ? { days: [1, 2, 3, 4, 5, 6, 7], times: ["08:00", "18:00"] } : null,
   disabled: false,
 }));
@@ -190,6 +191,7 @@ const run = (id: string, taskId: string, startedAgo: number, took: number | null
   id,
   taskId,
   model: modelOf[tasks.find((t) => t.id === taskId)!.runner!],
+  message: id === "r7" ? "Look at how they get to the label, not at what they do with it." : "",
   result,
   startedAt: start - startedAgo,
   completedAt: took === null ? null : start - startedAgo + took,
@@ -645,8 +647,8 @@ const closed: Record<string, Closed> = {
     board: {
       ...empty().board,
       spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green", x: null, y: null }],
-      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", schedule: null, disabled: false, status: "new", done: 0, total: 0, unit: "", emits: [] })),
-      runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
+      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", message: "", schedule: null, disabled: false, status: "new", done: 0, total: 0, unit: "", emits: [] })),
+      runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", message: "", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
       settings: { runLimit: 2, runExpiryMinutes: 240, agent: { pace: "once a day", connectedAt: start - DAY } },
     },
   },
