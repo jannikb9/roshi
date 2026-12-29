@@ -13,6 +13,7 @@ const commands: [string, string][] = [
   ["roshi questions", "Lists what you asked about its items."],
   ["roshi reply <id> <answer>", "Answers in the item's thread."],
   ["roshi routine done <run> --result <file>", "Hands in the result, with any HTML pages and suggested tasks."],
+  ["roshi routine update <run> --result <file>", "Changes a report that was handed in."],
 ];
 
 /**

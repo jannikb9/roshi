@@ -8,7 +8,7 @@ use crate::schedule::Schedule;
 use crate::workspace::Workspaces;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,7 @@ const APP_IDENTIFIER: &str = "dev.jb.roshi";
 pub const MEMORY_LIMIT: usize = 20_000;
 
 const GONE: &str = "That task is gone";
+const NO_RESULT: &str = "That run is gone or still in progress";
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -411,14 +412,63 @@ pub(crate) fn begin_run(conn: &Connection, task_id: i64, model: &str) -> Result<
     Ok(run)
 }
 
-/// The run that last wrote a task's memory, what it wrote and when.
-fn last_memory(conn: &Connection, task_id: i64) -> rusqlite::Result<Option<(i64, String, i64)>> {
+/// The run that last wrote a task's memory, other than `except`, what it wrote and when.
+fn last_memory(conn: &Connection, task_id: i64, except: Option<i64>) -> rusqlite::Result<Option<(i64, String, i64)>> {
     conn.query_row(
-        "SELECT id, memory, completed_at FROM runs WHERE task_id = ?1 AND memory IS NOT NULL ORDER BY completed_at DESC, id DESC LIMIT 1",
-        [task_id],
+        "SELECT id, memory, completed_at FROM runs WHERE task_id = ?1 AND memory IS NOT NULL AND id IS NOT ?2 ORDER BY completed_at DESC, id DESC LIMIT 1",
+        params![task_id, except],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )
     .optional()
+}
+
+/// The memory as a run leaves it. If the run expired and another changed the memory before it was handed
+/// in, which this one hasn't read, neither replaces the other, and the next run sorts it out.
+fn memory_of(conn: &Connection, run: &Run, memory: &str) -> Result<String> {
+    let memory = required(memory, "The memory")?;
+    let length = memory.chars().count();
+    if length > MEMORY_LIMIT {
+        return Err(format!("The memory is {length} characters long, and {MEMORY_LIMIT} is the most it can be. Shorten it to what the next run needs, and hand in again."));
+    }
+    Ok(match sql(last_memory(conn, run.task_id, Some(run.id)))? {
+        Some((other, _, at)) if run.completed_at.is_some_and(|done| (at, other) > (done, run.id)) => {
+            return Err(format!("Run {other} has replaced the memory since, so this run's can't be changed anymore. Update it without --memory."));
+        }
+        Some((other, newer, at)) if at > run.started_at => {
+            format!("{newer}\n\n---\n\nRun {} started before run {other} wrote the above, and was handed in after it. It left this:\n\n{memory}", run.id)
+        }
+        _ => memory,
+    })
+}
+
+fn insert_suggestion(conn: &Connection, run_id: i64, new: &NewSuggestion) -> Result<Suggestion> {
+    sql(conn.query_row(
+        "INSERT INTO suggestions (run_id, title, description, priority) VALUES (?1, ?2, ?3, ?4) RETURNING *",
+        params![run_id, required(&new.title, "A task's title")?, new.description.trim(), priority(new.priority)?],
+        suggestion_from_row,
+    ))
+}
+
+/// Refused rather than dropped, so that the agent can put what matters in the result.
+fn allow_suggestions(conn: &Connection, task_id: i64, suggestions: &[NewSuggestion]) -> Result<()> {
+    if !suggestions.is_empty() && sql(conn.query_row("SELECT no_suggestions FROM tasks WHERE id = ?1", [task_id], |r| r.get(0)))? {
+        return Err("The user doesn't want suggested tasks from this routine. Hand in again without them.".into());
+    }
+    Ok(())
+}
+
+fn suggestions_of(conn: &Connection, run_id: i64) -> Result<Vec<Suggestion>> {
+    let mut stmt = sql(conn.prepare("SELECT * FROM suggestions WHERE run_id = ?1 ORDER BY id"))?;
+    let suggestions = sql(stmt.query_map([run_id], suggestion_from_row))?.collect();
+    sql(suggestions)
+}
+
+/// A run with the names of its artifacts and its suggestions, which its row doesn't have.
+fn with_output(conn: &Connection, mut run: Run) -> Result<Run> {
+    let mut stmt = sql(conn.prepare("SELECT name FROM artifacts WHERE run_id = ?1 ORDER BY id"))?;
+    run.artifacts = sql(sql(stmt.query_map([run.id], |r| r.get(0)))?.collect())?;
+    run.suggestions = suggestions_of(conn, run.id)?;
+    Ok(run)
 }
 
 pub struct Store {
@@ -723,29 +773,17 @@ impl Store {
     /// What a task's runs know from the ones before: what the last one to write any left. Each that
     /// writes it replaces all of it, so that it can also drop what no longer matters.
     pub fn memory(&self, task_id: i64) -> Result<Option<String>> {
-        Ok(sql(last_memory(&self.conn, task_id))?.map(|(_, memory, _)| memory))
+        Ok(sql(last_memory(&self.conn, task_id, None))?.map(|(_, memory, _)| memory))
     }
 
     /// Completes a run with what came out of it: all of it, or nothing if any of it can't be kept.
     /// Without `memory`, the task's stays as it is.
     pub fn complete_run(&self, id: i64, result: &str, artifacts: &[Artifact], suggestions: &[NewSuggestion], memory: Option<&str>) -> Result<Run> {
         let result = required(result, "The result")?;
-        let mut memory = memory.map(|m| required(m, "The memory")).transpose()?;
-        if let Some(length) = memory.as_ref().map(|m| m.chars().count()).filter(|&n| n > MEMORY_LIMIT) {
-            return Err(format!("The memory is {length} characters long, and {MEMORY_LIMIT} is the most it can be. Shorten it to what the next run needs, and hand in again."));
-        }
         // Dropped without a commit, it undoes everything.
         let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
-        if let Some(late) = &mut memory {
-            let run = sql(tx.query_row("SELECT * FROM runs WHERE id = ?1", [id], run_from_row).optional())?.ok_or("That run is gone or already completed")?;
-            // It expired and another run changed the memory meanwhile, which this one hasn't read: neither
-            // replaces the other, and the next run sorts it out.
-            if let Some((other, newer, at)) = sql(last_memory(&tx, run.task_id))? {
-                if at > run.started_at {
-                    *late = format!("{newer}\n\n---\n\nRun {id} started before run {other} wrote the above, and was handed in after it. It left this:\n\n{late}");
-                }
-            }
-        }
+        let open = sql(tx.query_row("SELECT * FROM runs WHERE id = ?1 AND completed_at IS NULL", [id], run_from_row).optional())?.ok_or("That run is gone or already completed")?;
+        let memory = memory.map(|m| memory_of(&tx, &open, m)).transpose()?;
         let completed = tx.query_row(
             "UPDATE runs SET result = ?2, completed_at = ?3, memory = ?4 WHERE id = ?1 AND completed_at IS NULL RETURNING *",
             params![id, result, now_ms(), memory],
@@ -757,17 +795,55 @@ impl Store {
             sql(tx.execute("INSERT INTO artifacts (run_id, name, content) VALUES (?1, ?2, ?3)", params![id, name, content]))?;
             run.artifacts.push(name);
         }
-        // Refused rather than dropped, so that the agent can put what matters in the result.
-        if !suggestions.is_empty() && sql(tx.query_row("SELECT no_suggestions FROM tasks WHERE id = ?1", [run.task_id], |r| r.get(0)))? {
-            return Err("The user doesn't want suggested tasks from this routine. Hand in again without them.".into());
-        }
+        allow_suggestions(&tx, run.task_id, suggestions)?;
         for new in suggestions {
-            run.suggestions.push(sql(tx.query_row(
-                "INSERT INTO suggestions (run_id, title, description, priority) VALUES (?1, ?2, ?3, ?4) RETURNING *",
-                params![id, required(&new.title, "A task's title")?, new.description.trim(), priority(new.priority)?],
-                suggestion_from_row,
-            ))?);
+            run.suggestions.push(insert_suggestion(&tx, id, new)?);
         }
+        sql(tx.commit())?;
+        Ok(run)
+    }
+
+    /// Changes what came out of a run that's completed: all of what's given, or nothing if any of it can't
+    /// be kept. What isn't given stays, and so does whether you reviewed it.
+    /// An artifact replaces the one with its name. Suggestions replace those there were, except that one
+    /// you made an action item of stays, and one with the same title is changed rather than replaced.
+    pub fn update_run(&self, id: i64, result: Option<&str>, artifacts: &[Artifact], suggestions: Option<&[NewSuggestion]>, memory: Option<&str>) -> Result<Run> {
+        let result = result.map(|r| required(r, "The result")).transpose()?;
+        let tx = sql(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))?;
+        let run = sql(tx.query_row("SELECT * FROM runs WHERE id = ?1 AND completed_at IS NOT NULL", [id], run_from_row).optional())?.ok_or(NO_RESULT)?;
+        let memory = memory.map(|m| memory_of(&tx, &run, m)).transpose()?;
+        sql(tx.execute("UPDATE runs SET result = COALESCE(?2, result), memory = COALESCE(?3, memory) WHERE id = ?1", params![id, result, memory]))?;
+        let mut names = HashSet::new();
+        for Artifact { name, content } in artifacts {
+            let name = artifact_name(name)?;
+            sql(tx.execute(
+                "INSERT INTO artifacts (run_id, name, content) VALUES (?1, ?2, ?3) ON CONFLICT (run_id, name) DO UPDATE SET content = excluded.content",
+                params![id, name, content],
+            ))?;
+            if !names.insert(name.clone()) {
+                return Err(format!("There are two artifacts called “{name}”"));
+            }
+        }
+        if let Some(suggestions) = suggestions {
+            allow_suggestions(&tx, run.task_id, suggestions)?;
+            let mut before = suggestions_of(&tx, id)?;
+            for new in suggestions {
+                match before.iter().position(|old| old.title == new.title.trim()) {
+                    Some(at) => {
+                        let old = before.remove(at);
+                        sql(tx.execute("UPDATE suggestions SET description = ?2, priority = ?3 WHERE id = ?1", params![old.id, new.description.trim(), priority(new.priority)?]))?;
+                    }
+                    None => {
+                        insert_suggestion(&tx, id, new)?;
+                    }
+                }
+            }
+            for old in before {
+                sql(tx.execute("DELETE FROM suggestions WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM action_items WHERE suggestion_id = ?1)", [old.id]))?;
+            }
+        }
+        let run = sql(tx.query_row("SELECT * FROM runs WHERE id = ?1", [id], run_from_row))?;
+        let run = with_output(&tx, run)?;
         sql(tx.commit())?;
         Ok(run)
     }
@@ -782,13 +858,8 @@ impl Store {
                 run_from_row,
             )
             .optional())?;
-        let mut run = reviewed.ok_or("That run is gone or still in progress")?;
         // What it's shown with stays as it was.
-        let mut stmt = sql(self.conn.prepare("SELECT name FROM artifacts WHERE run_id = ?1 ORDER BY id"))?;
-        run.artifacts = sql(sql(stmt.query_map([id], |r| r.get(0)))?.collect())?;
-        let mut stmt = sql(self.conn.prepare("SELECT * FROM suggestions WHERE run_id = ?1 ORDER BY id"))?;
-        run.suggestions = sql(sql(stmt.query_map([id], suggestion_from_row))?.collect())?;
-        Ok(run)
+        with_output(&self.conn, reviewed.ok_or(NO_RESULT)?)
     }
 
     /// How many runs were handed in and not yet reviewed.
@@ -799,7 +870,7 @@ impl Store {
     /// Marks what came out of a run as useful, or not. A run in progress has nothing to judge yet.
     pub fn set_run_useful(&self, id: i64, useful: bool) -> Result<()> {
         if sql(self.conn.execute("UPDATE runs SET useful = ?2 WHERE id = ?1 AND completed_at IS NOT NULL", params![id, useful]))? == 0 {
-            return Err("That run is gone or still in progress".into());
+            return Err(NO_RESULT.into());
         }
         Ok(())
     }
@@ -1307,6 +1378,53 @@ mod tests {
         store.complete_run(run, "Late", &[], &[], Some("Watched: s1, s3")).unwrap();
         let both = left().unwrap();
         assert!(both.starts_with("Watched: s1, s2\n") && both.ends_with("\nWatched: s1, s3"), "{both}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_report_can_be_updated() {
+        let (dir, store) = fixture("update");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
+        let html = |name: &str, content: &str| Artifact { name: name.into(), content: content.into() };
+        let new = |title: &str, description: &str, priority| NewSuggestion { title: title.into(), description: description.into(), priority };
+        let titles = |run: &Run| run.suggestions.iter().map(|s| s.title.clone()).collect::<Vec<_>>();
+        let run = store.start_run(task, "m").unwrap().id;
+        assert!(store.update_run(run, Some("Too early"), &[], None, None).is_err());
+        let done = store.complete_run(run, "12 of 40", &[html("a.html", "1"), html("b.html", "1")], &[new("Fix it", "", 1), new("Look", "", 0), new("Drop", "", 0)], Some("s1")).unwrap();
+        let reviewed = store.set_run_reviewed(run, true).unwrap();
+        let item = store.add_suggestion(done.suggestions[0].id).unwrap();
+
+        // Only what's given changes.
+        let updated = store.update_run(run, Some(" 13 of 40 "), &[], None, None).unwrap();
+        assert_eq!(updated, Run { result: "13 of 40".into(), ..reviewed });
+        let updated = store.update_run(run, None, &[html("b.html", "2"), html("c.html", "1")], None, Some("s1, s2")).unwrap();
+        assert_eq!((updated.result.as_str(), updated.artifacts.join(" ").as_str()), ("13 of 40", "a.html b.html c.html"));
+        assert_eq!((store.artifact(run, "a.html").unwrap().unwrap(), store.artifact(run, "b.html").unwrap().unwrap()), ("1".into(), "2".into()));
+        assert_eq!(store.memory(task).unwrap().unwrap(), "s1, s2");
+
+        // The one that became a task stays, and so does which task that is.
+        let updated = store.update_run(run, None, &[], Some(&[new("Look", "Closely", 2), new("Ask", "", 0)]), None).unwrap();
+        assert_eq!(titles(&updated), ["Fix it", "Look", "Ask"]);
+        assert_eq!((updated.suggestions[1].id, updated.suggestions[1].description.as_str(), updated.suggestions[1].priority), (done.suggestions[1].id, "Closely", 2));
+        let updated = store.update_run(run, None, &[], Some(&[new("Fix it", "Now", 1)]), None).unwrap();
+        assert_eq!((titles(&updated), updated.suggestions[0].id), (vec!["Fix it".to_string()], done.suggestions[0].id));
+        assert_eq!(store.board().unwrap().action_items, [item]);
+
+        // All of it or nothing.
+        assert!(store.update_run(run, Some("No"), &[html("d.html", ""), html("d.html", "")], None, None).is_err());
+        assert!(store.update_run(run, Some("No"), &[], Some(&[new("Ask", "", 9)]), None).is_err());
+        assert!(store.update_run(run, Some(" "), &[], None, None).is_err());
+        assert_eq!(store.board().unwrap().runs, [updated]);
+        store.set_task_no_suggestions(task, true).unwrap();
+        assert!(store.update_run(run, None, &[], Some(&[new("Ask", "", 0)]), None).is_err());
+
+        // A later run's memory isn't lost to an earlier one's.
+        let later = store.start_run(task, "m").unwrap().id;
+        store.complete_run(later, "Done", &[], &[], Some("s1, s2, s3")).unwrap();
+        assert!(store.update_run(run, Some("No"), &[], None, Some("s1")).unwrap_err().contains("--memory"));
+        assert_eq!(store.memory(task).unwrap().unwrap(), "s1, s2, s3");
+        assert_eq!(store.update_run(run, Some("14 of 40"), &[], None, None).unwrap().result, "14 of 40");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

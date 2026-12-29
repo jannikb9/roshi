@@ -11,6 +11,7 @@ installed version when it offers an update, and the release's page on GitHub sho
 - **A switch to enable a routine**: it's at the top of the routine's menu on the board, where Disable was further down.
 - **Deleting asks in a dialog**: it names what you're about to delete and says what goes with it, everywhere in the app.
 - **No more leftovers**: a routine with long details no longer leaves part of its card on the board after you've edited it.
+- **Reports can be updated**: ask the agent about its report, and it can put the answer in with `roshi routine update`. Tasks you already added stay.
 
 ## 0.2.0 — 2026-12-29
 

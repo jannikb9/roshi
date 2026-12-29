@@ -1,5 +1,5 @@
-//! `roshi routine next`, `roshi routine start` and `roshi routine done`: how agents get routines and hand in what came out, and
-//! `roshi agent connected`: how one says that it does so on a schedule. `roshi todo done` marks one of the
+//! `roshi routine next`, `roshi routine start`, `roshi routine done` and `roshi routine update`: how agents get routines, hand in
+//! what came out and change it later, and `roshi agent connected`: how one says that it does so on a schedule. `roshi todo done` marks one of the
 //! user's tasks as done. It's the
 //! app's own program, run with words after it, and it works on the same data whether the app is open
 //! or not.
@@ -43,6 +43,13 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
       got. It replaces the memory there was, so keep what still matters of that. Without --memory,
       it stays as it is.
 
+  roshi routine update <run> [--result <file>] [--artifact <file.html>]… [--suggestions <file.json>] [--memory <file>]
+      Changes the report of a run that's done, as when the user asked something about it and the answer
+      belongs in it. What you don't give stays as it is, and so does whether the user reviewed it.
+      The result replaces the whole result, so hand in all of it. An artifact replaces the one with the same file name,
+      or is added. Suggested tasks replace those there were, but the ones the user already added stay. The
+      memory can be changed until a later run replaces it.
+
   roshi todo done <task> [--workspace <number>]
       Marks one of the user's own tasks as done, by its number. Ask the user first whether it is.
 
@@ -67,6 +74,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         ["routine" | "task", "next", rest @ ..] => next(rest),
         ["routine" | "task", "start", rest @ ..] => start(rest),
         ["routine" | "task", "done", rest @ ..] => finish(rest),
+        ["routine" | "task", "update", rest @ ..] => update(rest),
         ["todo", "done", rest @ ..] => todo_done(rest),
         ["agent", "connected", rest @ ..] => connected(rest),
         ["routine" | "task" | "todo" | "agent", ..] => {
@@ -123,6 +131,21 @@ impl<'a> Options<'a> {
     /// The workspace it's about: the first, unless it says which.
     fn workspace(&self) -> Result<i64> {
         self.one("--workspace")?.map_or(Ok(FIRST), |id| id.parse().map_err(|_| format!("{id} isn't a workspace's number")))
+    }
+
+    /// The files given as artifacts, each by its file name.
+    fn artifacts(&self) -> Result<Vec<Artifact>> {
+        self.all("--artifact")
+            .into_iter()
+            .map(|file| {
+                let name = Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                Ok(Artifact { name, content: read(file)? })
+            })
+            .collect()
+    }
+
+    fn suggestions(&self) -> Result<Option<Vec<NewSuggestion>>> {
+        self.one("--suggestions")?.map(|file| suggestions(&read(file)?).map_err(|e| format!("{file}: {e}"))).transpose()
     }
 
     /// Refuses what isn't one of `known`, which is likely a typo.
@@ -264,6 +287,11 @@ fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&
         Some(_) => "It replaces the memory above, so keep what still matters of that and\ndrop the rest. Without --memory, it stays as it is.",
         None => "If it needs nothing, leave --memory out.",
     };
+    text += &format!(
+        "\n\n\
+        If the user asks you about the report after you handed it in, and the answer belongs in it, update it. The\n\
+        file replaces the whole result, and --artifact, --suggestions and --memory work here too:\n  roshi routine update {run} --result result.md"
+    );
     if task.schedule.is_some() {
         text += &format!(
             "\n\nIf there's nothing new that's worth the user's time, don't write a report. Hand in like this instead, with\n\
@@ -290,18 +318,8 @@ fn finish(words: &[&str]) -> Result<()> {
         None if nothing_new => "Nothing new.".into(),
         None => return Err("Hand in the result with --result <file>, or --result - to read it from standard input.".into()),
     };
-    let artifacts = options
-        .all("--artifact")
-        .into_iter()
-        .map(|file| {
-            let name = Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            Ok(Artifact { name, content: read(file)? })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let suggestions = match options.one("--suggestions")? {
-        Some(file) => suggestions(&read(file)?).map_err(|e| format!("{file}: {e}"))?,
-        None => vec![],
-    };
+    let artifacts = options.artifacts()?;
+    let suggestions = options.suggestions()?.unwrap_or_default();
     let memory = options.one("--memory")?.map(read).transpose()?;
     let store = Store::open(workspace)?;
     // Said plainly, since an agent that gets it wrong reads this.
@@ -331,6 +349,30 @@ fn finish(words: &[&str]) -> Result<()> {
         done += " It had expired, so its routine may have been handed out again meanwhile.";
     }
     println!("{done}");
+    Ok(())
+}
+
+fn update(words: &[&str]) -> Result<()> {
+    let options = options(words, &[])?;
+    options.only(&["--result", "--artifact", "--suggestions", "--memory"])?;
+    let (name, (workspace, id)) = match options.rest.as_slice() {
+        [name] => (*name, parse_run(name).ok_or_else(|| format!("{name} isn't a run's number"))?),
+        [] => return Err("Say which run's report to update: roshi routine update <run> --result <file>".into()),
+        [_, word, ..] => return Err(format!("roshi routine update takes no {word}. See roshi help.")),
+    };
+    if options.pairs.is_empty() {
+        return Err("Say what to change, with --result, --artifact, --suggestions or --memory.".into());
+    }
+    let result = options.one("--result")?.map(read).transpose()?;
+    let artifacts = options.artifacts()?;
+    let suggestions = options.suggestions()?;
+    let memory = options.one("--memory")?.map(read).transpose()?;
+    let store = Store::open(workspace)?;
+    if store.run(id)?.completed_at.is_none() {
+        return Err(format!("Run {name} isn't done yet. Hand it in with roshi routine done {name} --result <file>"));
+    }
+    store.update_run(id, result.as_deref(), &artifacts, suggestions.as_deref(), memory.as_deref())?;
+    println!("The report of run {name} is updated.");
     Ok(())
 }
 
@@ -442,6 +484,7 @@ mod tests {
         let text = brief(&task, &run_name(2, run.id), "A", "", None, "", None);
         // As it has to be handed in, or the result would go to the first workspace.
         assert!(text.starts_with("Run 2-1 of") && text.contains("roshi routine done 2-1 --result"), "{text}");
+        assert!(text.ends_with("roshi routine update 2-1 --result result.md"), "{text}");
         assert!(!text.contains("earlier runs") && text.contains("--memory memory.md. If it needs nothing"), "{text}");
         let text = brief(&task, "2-1", "A", "", None, "", Some("Watched: s1"));
         assert!(!text.contains("--nothing-new") && !text.contains("Message from"), "{text}");
@@ -489,6 +532,9 @@ mod tests {
         assert_eq!(run(&args(&["routine", "next"])), Some(1));
         assert_eq!(run(&args(&["routine", "start", "12"])), Some(1));
         assert_eq!(run(&args(&["routine", "done", "12"])), Some(1));
+        assert_eq!(run(&args(&["routine", "update"])), Some(1));
+        assert_eq!(run(&args(&["routine", "update", "12"])), Some(1));
+        assert_eq!(run(&args(&["routine", "update", "12", "--help"])), Some(0));
         assert_eq!(run(&args(&["task", "later"])), Some(2));
         assert_eq!(run(&args(&["todo", "done", "--help"])), Some(0));
         assert_eq!(run(&args(&["todo", "later"])), Some(2));

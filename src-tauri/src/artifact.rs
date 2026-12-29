@@ -27,6 +27,8 @@ fn respond(path: &str, open: impl FnOnce(i64) -> Result<Store>) -> Response<Vec<
     *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/html; charset=utf-8"));
+    // An agent can update it under the same name.
+    headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     // As the frame's `sandbox` says too, for wherever else it might be opened.
     headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("sandbox allow-scripts"));
     response
