@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A message for the next run**: tell a routine's next run something without changing its instructions, on the board, in the queue or while you review a report. Only that run gets it.
+- **Routines without suggested tasks**: turn them off for a routine that has nothing to follow up on, like a food plan, in its menu on the board or in the queue.
 
 ## 0.1.0 — 2026-12-28
 

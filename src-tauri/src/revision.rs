@@ -106,6 +106,8 @@ struct TaskRow {
     #[serde(default)]
     disabled: bool,
     #[serde(default)]
+    no_suggestions: bool,
+    #[serde(default)]
     message: String,
 }
 
@@ -258,6 +260,7 @@ impl Contents {
                     schedule: crate::board::schedule_from_row(r)?,
                     scheduled_at: r.get("scheduled_at")?,
                     disabled: r.get("disabled")?,
+                    no_suggestions: r.get("no_suggestions")?,
                     message: r.get("message")?,
                 })
             })?,
@@ -360,8 +363,8 @@ impl Contents {
         for t in &self.tasks {
             let schedule = t.schedule.as_ref().map(serde_json::to_string).transpose().map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
             tx.execute(
-                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at, disabled, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at, t.disabled, t.message],
+                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at, disabled, message, no_suggestions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at, t.disabled, t.message, t.no_suggestions],
             )?;
         }
         for r in &self.runs {
@@ -636,6 +639,7 @@ mod tests {
         store.arrange_due(&[other, done]).unwrap();
         store.set_task_schedule(done, Some(&Schedule { days: vec![7], times: vec!["09:00".into()] })).unwrap();
         store.set_task_disabled(done, true).unwrap();
+        store.set_task_no_suggestions(done, true).unwrap();
         store.set_task_message(done, "Skip phones").unwrap();
         store.arrange(&[Position { id: space, x: -40, y: 80 }], &[]).unwrap();
         store.save_note(None, "Ask support", "amber", 5, -6).unwrap();
@@ -682,7 +686,7 @@ mod tests {
         let mut before = contents(&store);
         before.action_items.iter_mut().for_each(|item| item.labels.clear());
         before.runs.iter_mut().for_each(|run| (run.memory, run.message) = (None, String::new()));
-        before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled, task.message) = (None, None, false, String::new()));
+        before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled, task.no_suggestions, task.message) = (None, None, false, false, String::new()));
         before.spaces.iter_mut().for_each(|space| (space.x, space.y, space.position) = (None, None, 0));
         before.notes.clear();
         let mut board = serde_json::to_value(&before).unwrap();
@@ -703,6 +707,7 @@ mod tests {
             task.as_object_mut().unwrap().remove("schedule").unwrap();
             task.as_object_mut().unwrap().remove("scheduledAt").unwrap();
             task.as_object_mut().unwrap().remove("disabled").unwrap();
+            task.as_object_mut().unwrap().remove("noSuggestions").unwrap();
             task.as_object_mut().unwrap().remove("message").unwrap();
         }
         assert_eq!(serde_json::from_value::<Contents>(board).unwrap(), before);

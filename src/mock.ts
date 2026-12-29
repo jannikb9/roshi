@@ -54,7 +54,7 @@ const task = (
   status: Task["status"],
   [done, total, unit]: [number, number, string],
   emits: Emit[] = [],
-): Omit<Task, "spaceId" | "message" | "schedule" | "disabled"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
+): Omit<Task, "spaceId" | "message" | "schedule" | "disabled" | "noSuggestions"> & { areaId: string } => ({ id, areaId, title, runner, status, done, total, unit, emits });
 
 const sampleTasks = [
   // Checkout
@@ -182,6 +182,7 @@ export const tasks: Task[] = sampleTasks.map((task) => ({
   message: task.id === "t11" ? "Only orders with **two or more items** this time." : "",
   schedule: task.id === "t9" ? { days: [7], times: ["09:00"] } : task.id === "t3" ? { days: [1, 2, 3, 4, 5, 6, 7], times: ["08:00", "18:00"] } : null,
   disabled: false,
+  noSuggestions: false,
 }));
 
 /** The model each runner of the sample uses. */
@@ -647,7 +648,7 @@ const closed: Record<string, Closed> = {
     board: {
       ...empty().board,
       spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green", x: null, y: null }],
-      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", message: "", schedule: null, disabled: false, status: "new", done: 0, total: 0, unit: "", emits: [] })),
+      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", message: "", schedule: null, disabled: false, noSuggestions: false, status: "new", done: 0, total: 0, unit: "", emits: [] })),
       runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", message: "", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
       settings: { runLimit: 2, runExpiryMinutes: 240, agent: { pace: "once a day", connectedAt: start - DAY } },
     },

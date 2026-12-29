@@ -81,6 +81,8 @@ pub struct Task {
     pub schedule: Option<Schedule>,
     /// Whether agents don't get it for now, with all it has kept for later.
     pub disabled: bool,
+    /// Whether you don't want its runs to suggest tasks.
+    pub no_suggestions: bool,
 }
 
 /// One time an agent did a task. It's in progress until it's completed, which is when it gets its result.
@@ -209,6 +211,7 @@ pub(crate) fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         message: row.get("message")?,
         schedule: schedule_from_row(row)?,
         disabled: row.get("disabled")?,
+        no_suggestions: row.get("no_suggestions")?,
     })
 }
 
@@ -298,7 +301,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 14] = [
+const UPGRADES: [&str; 15] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -346,6 +349,7 @@ const UPGRADES: [&str; 14] = [
     // What you tell a task's next run. It moves to that run when it starts.
     "ALTER TABLE tasks ADD COLUMN message TEXT NOT NULL DEFAULT '';
     ALTER TABLE runs ADD COLUMN message TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE tasks ADD COLUMN no_suggestions INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -686,6 +690,12 @@ impl Store {
         sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
     }
 
+    /// Has a task's runs suggest no tasks, or lets them again. What they suggested so far stays.
+    pub fn set_task_no_suggestions(&self, id: i64, no_suggestions: bool) -> Result<Task> {
+        let saved = self.conn.query_row("UPDATE tasks SET no_suggestions = ?2 WHERE id = ?1 RETURNING *", params![id, no_suggestions], task_from_row);
+        sql(saved.optional())?.ok_or_else(|| "That routine is gone".into())
+    }
+
     /// Keeps what to tell a task's next run, in place of what there was. Apart from `save_task`, so that
     /// changing something else doesn't bring back a message that a run took meanwhile.
     pub fn set_task_message(&self, id: i64, message: &str) -> Result<Task> {
@@ -738,6 +748,10 @@ impl Store {
             let name = artifact_name(name)?;
             sql(tx.execute("INSERT INTO artifacts (run_id, name, content) VALUES (?1, ?2, ?3)", params![id, name, content]))?;
             run.artifacts.push(name);
+        }
+        // Refused rather than dropped, so that the agent can put what matters in the result.
+        if !suggestions.is_empty() && sql(tx.query_row("SELECT no_suggestions FROM tasks WHERE id = ?1", [run.task_id], |r| r.get(0)))? {
+            return Err("The user doesn't want suggested tasks from this routine. Hand in again without them.".into());
         }
         for new in suggestions {
             run.suggestions.push(sql(tx.query_row(
@@ -980,6 +994,11 @@ pub async fn set_task_disabled(workspace: i64, id: i64, disabled: bool) -> Resul
 }
 
 #[tauri::command]
+pub async fn set_task_no_suggestions(workspace: i64, id: i64, no_suggestions: bool) -> Result<Task> {
+    with_store(workspace, move |s| s.set_task_no_suggestions(id, no_suggestions)).await
+}
+
+#[tauri::command]
 pub async fn delete_task(workspace: i64, id: i64) -> Result<()> {
     with_store(workspace, move |s| s.delete_task(id)).await
 }
@@ -1191,7 +1210,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE tasks DROP COLUMN message; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE runs DROP COLUMN message; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE tasks DROP COLUMN message; ALTER TABLE tasks DROP COLUMN no_suggestions; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE runs DROP COLUMN message; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
@@ -1280,6 +1299,29 @@ mod tests {
         store.complete_run(run, "Late", &[], &[], Some("Watched: s1, s3")).unwrap();
         let both = left().unwrap();
         assert!(both.starts_with("Watched: s1, s2\n") && both.ends_with("\nWatched: s1, s3"), "{both}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_routine_can_do_without_suggestions() {
+        let (dir, store) = fixture("no-suggestions");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        let task = store.save_task(None, space, None, "Plan meals", "", "").unwrap();
+        assert!(!task.no_suggestions);
+        let new = [NewSuggestion { title: "Buy rice".into(), description: String::new(), priority: 0 }];
+        assert!(store.set_task_no_suggestions(task.id, true).unwrap().no_suggestions);
+        // Changing something else leaves it.
+        assert!(store.save_task(Some(task.id), space, None, "Plan dinners", "", "").unwrap().no_suggestions);
+
+        // Refused as a whole, the run can be handed in again.
+        let run = store.start_run(task.id, "m").unwrap().id;
+        assert!(store.complete_run(run, "Done", &[], &new, None).unwrap_err().contains("without them"));
+        store.complete_run(run, "Done", &[], &[], None).unwrap();
+
+        store.set_task_no_suggestions(task.id, false).unwrap();
+        let run = store.start_run(task.id, "m").unwrap().id;
+        assert_eq!(store.complete_run(run, "Done", &[], &new, None).unwrap().suggestions.len(), 1);
+        assert!(store.set_task_no_suggestions(999, true).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

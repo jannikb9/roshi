@@ -13,7 +13,7 @@ const invoke = <T,>(command: string, args?: Record<string, unknown>) => invokeAn
 interface Rows {
   spaces: { id: number; name: string; question: string; color: string; x: number | null; y: number | null }[];
   groups: { id: number; spaceId: number; name: string; icon: string; color: string }[];
-  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string; message: string; schedule: Schedule | null; disabled: boolean }[];
+  tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string; message: string; schedule: Schedule | null; disabled: boolean; noSuggestions: boolean }[];
   runs: (Omit<Run, "id" | "taskId" | "suggestions"> & { id: number; taskId: number; suggestions: (Omit<Suggestion, "id"> & { id: number })[] })[];
   actionItems: (Omit<ActionItem, "id" | "suggestionId"> & { id: number; suggestionId: number | null })[];
   notes: { id: number; text: string; color: string; x: number; y: number }[];
@@ -33,6 +33,7 @@ const toTask = (row: Rows["tasks"][number]): Task => ({
   message: row.message,
   schedule: row.schedule,
   disabled: row.disabled,
+  noSuggestions: row.noSuggestions,
   status: "new",
   done: 0,
   total: 0,
@@ -152,10 +153,10 @@ export const api = {
   /** Its tasks stay in the problem space, in no group. */
   deleteArea: async (id: string): Promise<void> => (isTauri ? invoke("delete_group", { id: num(id) }) : undefined),
 
-  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "", schedule, disabled }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt" | "schedule" | "disabled">): Promise<Task> =>
+  saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "", schedule, disabled, noSuggestions }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt" | "schedule" | "disabled" | "noSuggestions">): Promise<Task> =>
     isTauri
       ? toTask(await invoke("save_task", { id: num(id), spaceId: num(spaceId), groupId: num(areaId), title, notes, agentPrompt }))
-      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, message: "", schedule, disabled, status: "new", done: 0, total: 0, unit: "", emits: [] },
+      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, message: "", schedule, disabled, noSuggestions, status: "new", done: 0, total: 0, unit: "", emits: [] },
 
   /** What to tell its next run. Saving a task leaves it, as a run may have taken it meanwhile. */
   setTaskMessage: async (id: string, message: string): Promise<void> => {
@@ -172,6 +173,11 @@ export const api = {
   setTaskDisabled: async (id: string, disabled: boolean): Promise<void> => {
     if (isTauri) await invoke("set_task_disabled", { id: num(id), disabled });
     else if (!disabled) mock.scheduled(id);
+  },
+
+  /** Has its runs suggest no tasks, or lets them again. */
+  setTaskNoSuggestions: async (id: string, noSuggestions: boolean): Promise<void> => {
+    if (isTauri) await invoke("set_task_no_suggestions", { id: num(id), noSuggestions });
   },
 
   deleteTask: async (id: string): Promise<void> => (isTauri ? invoke("delete_task", { id: num(id) }) : undefined),

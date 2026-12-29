@@ -54,6 +54,7 @@ pub fn run() {
             board::save_task,
             board::set_task_schedule,
             board::set_task_disabled,
+            board::set_task_no_suggestions,
             board::set_task_message,
             board::delete_task,
             board::start_run,

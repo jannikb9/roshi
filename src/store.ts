@@ -173,6 +173,8 @@ interface State {
   setTaskSchedule: (id: string, schedule: Schedule | null) => Promise<void>;
   /** What to tell a task's next run, and only that one. */
   setTaskMessage: (id: string, message: string) => Promise<void>;
+  /** Has a task's runs suggest no tasks, or lets them again. */
+  setTaskNoSuggestions: (id: string, noSuggestions: boolean) => Promise<void>;
   /** Keeps a task from agents, or gives it back to them. */
   setTaskDisabled: (id: string, disabled: boolean) => Promise<void>;
   /** Reads the settings of a workspace that isn't open. */
@@ -804,7 +806,7 @@ export const useStore = create<State>((set, get) => {
   createTask: async (given, areaId) => {
     const spaceId = given ?? focusedSpace(get()) ?? get().spaces[0]?.id;
     if (!spaceId) return get().createSpace();
-    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New routine", notes: "", schedule: null, disabled: false }));
+    const task = await created(() => api.saveTask(null, { spaceId, areaId: areaId ?? null, title: "New routine", notes: "", schedule: null, disabled: false, noSuggestions: false }));
     if (task) set((s) => ({ view: "board", tasks: [...s.tasks, task], editing: { type: "task", id: task.id, field: "title", fresh: true } }));
   },
   updateSpace: (id, change) => update("spaces", id, change, (space) => api.saveSpace(id, space)),
@@ -837,6 +839,7 @@ export const useStore = create<State>((set, get) => {
   setTaskSchedule: (id, schedule) => update("tasks", id, { schedule }, () => api.setTaskSchedule(id, schedule)),
   setTaskMessage: (id, message) => update("tasks", id, { message }, () => api.setTaskMessage(id, message)),
   setTaskDisabled: (id, disabled) => update("tasks", id, { disabled }, () => api.setTaskDisabled(id, disabled)),
+  setTaskNoSuggestions: (id, noSuggestions) => update("tasks", id, { noSuggestions }, () => api.setTaskNoSuggestions(id, noSuggestions)),
   updateTask: (id, change) => update("tasks", id, change, (task) => api.saveTask(id, task)),
   deleteSpace: async (id) => {
     if (!(await deleted(() => api.deleteSpace(id)))) return;

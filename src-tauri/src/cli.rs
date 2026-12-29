@@ -35,7 +35,8 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
       Completes the run, named as it was when it started, as in 12 or 2-12. The result is Markdown, from a file or with - from standard input.
       Each artifact is an HTML page that came out of it, by its file name.
       Suggested tasks are a JSON list of {\"title\", \"description\", \"priority\"}: the
-      description is Markdown, the priority urgent, high, medium, low or none.
+      description is Markdown, the priority urgent, high, medium, low or none. The user can turn
+      them off for a routine, and what to do then says so.
       The memory is Markdown for the routine's next run, which starts without knowing anything of this
       one. You decide what it needs, such as which recordings were already watched, or how far you
       got. It replaces the memory there was, so keep what still matters of that. Without --memory,
@@ -189,7 +190,7 @@ fn hand_out(store: &Store, workspace: i64, task: &Task, run: &Run, json: bool) -
     let (space, description, group) = whereabouts(store, task)?;
     let memory = store.memory(task.id)?;
     if json {
-        let routine = json!({ "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes });
+        let routine = json!({ "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes, "noSuggestions": task.no_suggestions });
         let brief = json!({
             // A number where it always was one.
             "run": if workspace == FIRST { json!(run.id) } else { json!(run_name(workspace, run.id)) },
@@ -242,13 +243,18 @@ fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&
         text += &format!("\nMemory, which earlier runs of this routine left for you:\n{memory}\n");
     }
     text += &format!(
-        "\nWhen it's done, hand in what came out:\n  roshi routine done {run} --result result.md\n\
-        Add --artifact page.html for each HTML page it made, and --suggestions suggestions.json for tasks\n\
-        it suggests to the user: [{{\"title\": \"…\", \"description\": \"Markdown\", \"priority\": \"high\"}}]\n\n\
+        "\nWhen it's done, hand in what came out:\n  roshi routine done {run} --result result.md\n"
+    );
+    text += if task.no_suggestions {
+        "Add --artifact page.html for each HTML page it made. The user doesn't want suggested tasks from this\nroutine, so leave out --suggestions.\n"
+    } else {
+        "Add --artifact page.html for each HTML page it made, and --suggestions suggestions.json for tasks\n\
+        it suggests to the user: [{\"title\": \"…\", \"description\": \"Markdown\", \"priority\": \"high\"}]\n"
+    };
+    text += "\n\
         The next run of this routine starts without knowing anything of this one. Decide what it will need, such\n\
         as which items you already looked at, so that it doesn't do them again, or how far you got. Write that\n\
-        to a file and add --memory memory.md. "
-    );
+        to a file and add --memory memory.md. ";
     text += match memory {
         Some(_) => "It replaces the memory above, so keep what still matters of that and\ndrop the rest. Without --memory, it stays as it is.",
         None => "If it needs nothing, leave --memory out.",
@@ -418,6 +424,9 @@ mod tests {
         let scheduled = store.set_task_schedule(task.id, Some(&schedule)).unwrap();
         let handed = brief(&scheduled, "2-1", "A", "", None, "", None);
         assert!(handed.ends_with("roshi routine done 2-1 --nothing-new"), "{handed}");
+        assert!(handed.contains("--suggestions suggestions.json for tasks\nit suggests to the user: [{\"title\""), "{handed}");
+        let without = brief(&store.set_task_no_suggestions(task.id, true).unwrap(), "2-1", "A", "", None, "", None);
+        assert!(without.contains("leave out --suggestions.\n\nThe next run") && !without.contains("suggestions.json"), "{without}");
         assert!(text.contains("left for you:\nWatched: s1\n\nWhen it's done") && text.contains("It replaces the memory above"), "{text}");
         drop(store);
         let _ = std::fs::remove_file(&path);

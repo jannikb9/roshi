@@ -208,12 +208,13 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
   );
 }
 
-/** What a task can have done to it besides writing in it: its instructions, a message for its next run, its schedule, its history, disabling it, the other way to move it, and deleting it. */
+/** What a task can have done to it besides writing in it: its instructions, a message for its next run, its schedule, its history, whether it suggests tasks, disabling it, the other way to move it, and deleting it. */
 function TaskMenu({ task }: { task: Task }) {
   const areas = useStore((s) => s.areas);
   const update = useStore((s) => s.updateTask);
   const remove = useStore((s) => s.deleteTask);
   const disable = useStore((s) => s.setTaskDisabled);
+  const setNoSuggestions = useStore((s) => s.setTaskNoSuggestions);
   const edit = useStore((s) => s.edit);
   const set = useStore((s) => s.set);
   const hasRuns = useStore((s) => s.runs.some((r) => r.taskId === task.id));
@@ -275,6 +276,17 @@ function TaskMenu({ task }: { task: Task }) {
             >
               <History className="size-3.5" />
               Run history
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                void setNoSuggestions(task.id, !task.noSuggestions);
+              }}
+              className={item}
+            >
+              <ListTodo className="size-3.5" />
+              {task.noSuggestions ? "Turn on suggested tasks" : "Turn off suggested tasks"}
             </button>
             <button
               type="button"
