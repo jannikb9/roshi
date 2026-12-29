@@ -81,6 +81,15 @@ export function CheckBox({ checked }: { checked: boolean }) {
   );
 }
 
+/** How a switch looks. What's clicked around it has the `role="switch"`. */
+export function Switch({ checked }: { checked: boolean }) {
+  return (
+    <span aria-hidden className={cn("flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors", checked ? "bg-accent" : "bg-border-strong")}>
+      <span className={cn("size-3 rounded-full bg-white shadow-sm shadow-black/20 transition-transform motion-reduce:transition-none", checked && "translate-x-3")} />
+    </span>
+  );
+}
+
 export function Kbd({ children }: { children: ReactNode }) {
   return (
     <kbd className="grid h-5 min-w-5 place-items-center rounded-[5px] border border-border bg-bg-raised px-1 font-sans text-[11px] font-medium text-fg-muted">

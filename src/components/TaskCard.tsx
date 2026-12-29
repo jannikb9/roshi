@@ -8,7 +8,7 @@ import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, MenuLine } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { RunIcon, stateLabel } from "./RunHistory";
-import { GroupIcon, Tooltip } from "./ui";
+import { GroupIcon, Switch, Tooltip } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
 
 /** A column that tasks can be dropped in. */
@@ -277,16 +277,11 @@ function TaskMenu({ task }: { task: Task }) {
               <History className="size-3.5" />
               Run history
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                close();
-                void setNoSuggestions(task.id, !task.noSuggestions);
-              }}
-              className={item}
-            >
+            {/* The menu stays open, to show that it switched. */}
+            <button type="button" role="switch" aria-checked={!task.noSuggestions} onClick={() => void setNoSuggestions(task.id, !task.noSuggestions)} className={item}>
               <ListTodo className="size-3.5" />
-              {task.noSuggestions ? "Turn on suggested tasks" : "Turn off suggested tasks"}
+              <span className="flex-1">Suggested tasks</span>
+              <Switch checked={!task.noSuggestions} />
             </button>
             <button
               type="button"

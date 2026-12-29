@@ -1,4 +1,4 @@
-import { Bot, CalendarClock, Check, Compass, GripVertical, History, ListTodo, Maximize2, Minimize2, Play, Power, PowerOff, Scan } from "lucide-react";
+import { Bot, CalendarClock, Check, Compass, GripVertical, History, Maximize2, Minimize2, Play, Power, PowerOff, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { runPrompt } from "../lib/agent";
 import { dayAndTime, scheduleText } from "../lib/schedule";
@@ -11,7 +11,7 @@ import { Markdown, firstLine } from "./Markdown";
 import { expiryText, RunDetail, RunIcon, UsefulMark } from "./RunHistory";
 import { NextMessage } from "./NextMessage";
 import { Ghost, useDrag } from "./useDrag";
-import { Button, IconButton, Tooltip } from "./ui";
+import { Button, IconButton, Switch, Tooltip } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
 
 const orders: [DueOrder, string, string][] = [
@@ -502,11 +502,11 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
         <NextMessage task={task} className="mt-5" />
         <div className="mt-5 flex items-center justify-between">
           <h3 className={title}>Suggested tasks</h3>
-          <Button aria-label={`Turn ${task.noSuggestions ? "on" : "off"} suggested tasks`} className="text-fg-subtle" onClick={() => void setNoSuggestions(task.id, !task.noSuggestions)}>
-            <ListTodo className="size-3.5" /> {task.noSuggestions ? "Turn on" : "Turn off"}
+          <Button role="switch" aria-checked={!task.noSuggestions} aria-label="Suggested tasks" onClick={() => void setNoSuggestions(task.id, !task.noSuggestions)}>
+            <Switch checked={!task.noSuggestions} />
           </Button>
         </div>
-        <p className="text-[13px] leading-5 text-fg-muted">{task.noSuggestions ? "Off. Agents only write a report." : "On. Agents can add tasks to their report."}</p>
+        <p className="text-[13px] leading-5 text-fg-muted">{task.noSuggestions ? "Agents only write a report." : "Agents can add tasks to their report."}</p>
         {memory && (
           <>
             <h3 className={cn(title, "mt-6 mb-0.5")}>Memory</h3>
