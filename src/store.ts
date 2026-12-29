@@ -38,6 +38,8 @@ export type DueAt = { runId: string } | { taskId: string };
 
 /** Where the workspace that was open last is kept, to open it again. */
 const LAST_WORKSPACE = "workspace";
+/** The ids of the workspaces that don't want to hear that Linear can be connected. An id is never used again. */
+const LINEAR_DISMISSED = "roshi-linear-dismissed";
 
 interface State {
   workspaces: Workspace[];
@@ -58,6 +60,8 @@ interface State {
   linears: Record<string, { is: LinearState; at: number }>;
   /** The workspace whose login waits for the browser to come back from Linear. */
   linearWaiting: string | null;
+  /** The workspaces whose tasks don't offer to connect Linear. */
+  linearDismissed: string[];
   log: LogEntry[];
   /** Agents take a new task only while fewer items than this are unresolved. */
   limit: number;
@@ -217,6 +221,8 @@ interface State {
   connectLinear: (of: string, key: string) => Promise<void>;
   loginLinear: (of: string) => Promise<void>;
   cancelLinearLogin: () => void;
+  /** Stops the open workspace's tasks from offering to connect Linear. Settings still does. */
+  dismissLinear: () => void;
   disconnectLinear: (of: string, ask?: boolean) => Promise<void>;
   createTicket: (id: string, teamId: string) => Promise<void>;
   setLimit: (limit: number) => void;
@@ -479,6 +485,7 @@ export const useStore = create<State>((set, get) => {
   notes: [],
   linears: {},
   linearWaiting: null,
+  linearDismissed: JSON.parse(localStorage.getItem(LINEAR_DISMISSED) ?? "[]") as string[],
   log: [
     { ...entry("claude", "roshi routine next", "Watch sessions that leave at the delivery step", "session 7f3a2"), at: Date.now() - 0.6 * HOUR },
     { ...entry("claude", "roshi routine next", "Place 12 orders with different carts", "session 7f3a5"), at: Date.now() - 0.9 * HOUR },
@@ -1013,6 +1020,10 @@ export const useStore = create<State>((set, get) => {
     linearLogins++;
     set({ linearWaiting: null });
     void api.linearLoginCancel();
+  },
+  dismissLinear: () => {
+    set((s) => ({ linearDismissed: [...s.linearDismissed, s.workspace] }));
+    localStorage.setItem(LINEAR_DISMISSED, JSON.stringify(get().linearDismissed));
   },
   disconnectLinear: async (of, ask = false) => {
     linearIs(of, (await api.linearDisconnect(of, ask)) ? { teams: null } : { locked: true });

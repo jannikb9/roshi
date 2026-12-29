@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Circle, CircleCheck, Copy, Link, Plus, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleCheck, Copy, Link, Plus, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { doPrompt } from "../lib/agent";
 import { api } from "../lib/api";
@@ -215,9 +215,7 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
           </section>
         )}
       </div>
-      <div className="border-t border-border-subtle px-5 py-3">
-        <Linear item={item} />
-      </div>
+      <LinearSection item={item} />
       <div className="flex items-end justify-between gap-2 border-t border-border-subtle py-2.5 pr-5 pl-3.5 text-[12.5px]">
         <div className="min-w-32">
           <DeleteItem label="Delete" warning={item.ticket ? `${item.ticket.name} stays in Linear.` : "This can't be undone."} onDelete={() => void remove(item.id)} />
@@ -254,6 +252,18 @@ function CopyButton({ label, text, icon: Icon, onError }: { label: string; text:
   );
 }
 
+/** Nothing at all where Linear isn't connected and you don't want to be told. */
+function LinearSection({ item }: { item: ActionItem }) {
+  const linear = useStore((s) => linearIn(s, s.workspace));
+  const dismissed = useStore((s) => s.linearDismissed.includes(s.workspace));
+  if (dismissed && !item.ticket && (!linear || ("teams" in linear && !linear.teams))) return null;
+  return (
+    <div className="border-t border-border-subtle px-5 py-3">
+      <Linear item={item} />
+    </div>
+  );
+}
+
 /** An action item's ticket in Linear, or what it takes to create it. */
 function Linear({ item }: { item: ActionItem }) {
   const workspace = useStore((s) => s.workspace);
@@ -261,6 +271,7 @@ function Linear({ item }: { item: ActionItem }) {
   const set = useStore((s) => s.set);
   const createTicket = useStore((s) => s.createTicket);
   const loadLinear = useStore((s) => s.loadLinear);
+  const dismiss = useStore((s) => s.dismissLinear);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -304,6 +315,11 @@ function Linear({ item }: { item: ActionItem }) {
         <Button variant="outline" className="shrink-0" onClick={() => set({ settingsOf: "integrations" })}>
           Open Settings
         </Button>
+        {!failed && !connected && (
+          <IconButton label="Don't show this in this workspace" className="-ml-1.5 size-7 shrink-0" onClick={dismiss}>
+            <X className="size-3.5" />
+          </IconButton>
+        )}
       </div>
     );
   }
