@@ -937,8 +937,9 @@ export const useStore = create<State>((set, get) => {
   },
   refreshRuns: async () => {
     try {
-      const { before, board } = await inTurn(async () => ({ before: get().tasks, board: await api.loadBoard() }));
+      const { before, itemsBefore, board } = await inTurn(async () => ({ before: get().tasks, itemsBefore: get().actionItems, board: await api.loadBoard() }));
       const messageOf = (tasks: Task[], id: string) => tasks.find((t) => t.id === id)?.message;
+      const doneAtOf = (items: ActionItem[], id: string) => items.find((item) => item.id === id)?.doneAt;
       set((s) => ({
         runs: board.runs,
         settings: { ...s.settings, agent: board.settings.agent },
@@ -946,6 +947,11 @@ export const useStore = create<State>((set, get) => {
           const message = messageOf(board.tasks, task.id);
           // One written while this was read is newer, and about to be saved.
           return message === undefined || message === task.message || task.message !== messageOf(before, task.id) ? task : { ...task, message };
+        }),
+        actionItems: s.actionItems.map((item) => {
+          const doneAt = doneAtOf(board.actionItems, item.id);
+          // As with a message: one marked while this was read is newer.
+          return doneAt === undefined || doneAt === item.doneAt || item.doneAt !== doneAtOf(itemsBefore, item.id) ? item : { ...item, doneAt };
         }),
       }));
     } catch {

@@ -1,5 +1,6 @@
 //! `roshi routine next`, `roshi routine start` and `roshi routine done`: how agents get routines and hand in what came out, and
-//! `roshi agent connected`: how one says that it does so on a schedule. It's the
+//! `roshi agent connected`: how one says that it does so on a schedule. `roshi todo done` marks one of the
+//! user's tasks as done. It's the
 //! app's own program, run with words after it, and it works on the same data whether the app is open
 //! or not.
 
@@ -42,6 +43,9 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
       got. It replaces the memory there was, so keep what still matters of that. Without --memory,
       it stays as it is.
 
+  roshi todo done <task> [--workspace <number>]
+      Marks one of the user's own tasks as done, by its number. Ask the user first whether it is.
+
   roshi agent connected --pace <how often> [--workspace <number>]
       Tells Roshi that you're scheduled to do a workspace's routines, and how often, as in \"every hour\". Say it
       again when that changes.";
@@ -49,22 +53,23 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
 /// What the app does with these words: `None` when they're not a command, and it should open.
 pub fn run(args: &[String]) -> Option<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    // Routines were called tasks once: agents scheduled back then still say `roshi task`.
+    // Routines were called tasks once: agents scheduled back then still say `roshi task`. So the user's tasks are `roshi todo`.
     let done = match words.as_slice() {
         // Asking for help after a command, as with most tools, shows it instead of running the command.
-        ["help" | "--help" | "-h"] | ["routine" | "task" | "agent", "help"] => {
+        ["help" | "--help" | "-h"] | ["routine" | "task" | "todo" | "agent", "help"] => {
             println!("{USAGE}");
             return Some(0);
         }
-        ["routine" | "task" | "agent", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
+        ["routine" | "task" | "todo" | "agent", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
             println!("{USAGE}");
             return Some(0);
         }
         ["routine" | "task", "next", rest @ ..] => next(rest),
         ["routine" | "task", "start", rest @ ..] => start(rest),
         ["routine" | "task", "done", rest @ ..] => finish(rest),
+        ["todo", "done", rest @ ..] => todo_done(rest),
         ["agent", "connected", rest @ ..] => connected(rest),
-        ["routine" | "task" | "agent", ..] => {
+        ["routine" | "task" | "todo" | "agent", ..] => {
             eprintln!("{USAGE}");
             return Some(2);
         }
@@ -329,6 +334,28 @@ fn finish(words: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn todo_done(words: &[&str]) -> Result<()> {
+    let options = options(words, &[])?;
+    options.only(&["--workspace"])?;
+    let id = match options.rest.as_slice() {
+        [id] => id.parse::<i64>().map_err(|_| format!("{id} isn't a task's number"))?,
+        [] => return Err("Say which task is done: roshi todo done <task>".into()),
+        [_, word, ..] => return Err(format!("roshi todo done takes no {word}. See roshi help.")),
+    };
+    println!("{}", mark_done(&Store::open(options.workspace()?)?, id)?);
+    Ok(())
+}
+
+/// Marks an action item as done and says so. One that is already keeps the time it was.
+fn mark_done(store: &Store, id: i64) -> Result<String> {
+    let item = store.action_item(id)?;
+    if item.done_at.is_some() {
+        return Ok(format!("“{}” was already done.", item.title));
+    }
+    store.set_action_item_done(id, true)?;
+    Ok(format!("“{}” is done.", item.title))
+}
+
 fn connected(words: &[&str]) -> Result<()> {
     let options = options(words, &[])?;
     options.only(&["--pace", "--workspace"])?;
@@ -433,6 +460,22 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_marks_a_task_as_done_once() {
+        let path = std::env::temp_dir().join(format!("roshi-todo-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = Store::open_at(&path).unwrap();
+        let id = store.save_action_item(None, "Fix it", "", 0).unwrap().id;
+        assert_eq!(mark_done(&store, id).unwrap(), "“Fix it” is done.");
+        let done_at = store.action_item(id).unwrap().done_at;
+        assert!(done_at.is_some());
+        assert_eq!(mark_done(&store, id).unwrap(), "“Fix it” was already done.");
+        assert_eq!(store.action_item(id).unwrap().done_at, done_at);
+        assert!(mark_done(&store, 999).is_err());
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn tells_commands_from_opening_the_app() {
         let args = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         assert_eq!(run(&args(&[])), None);
@@ -447,6 +490,10 @@ mod tests {
         assert_eq!(run(&args(&["routine", "start", "12"])), Some(1));
         assert_eq!(run(&args(&["routine", "done", "12"])), Some(1));
         assert_eq!(run(&args(&["task", "later"])), Some(2));
+        assert_eq!(run(&args(&["todo", "done", "--help"])), Some(0));
+        assert_eq!(run(&args(&["todo", "later"])), Some(2));
+        assert_eq!(run(&args(&["todo", "done"])), Some(1));
+        assert_eq!(run(&args(&["todo", "done", "x"])), Some(1));
         assert_eq!(run(&args(&["task", "next"])), Some(1));
         assert_eq!(run(&args(&["task", "start", "12"])), Some(1));
         assert_eq!(run(&args(&["task", "done", "12"])), Some(1));

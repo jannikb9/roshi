@@ -3,6 +3,10 @@
 What's new in each release, for people using the app: Roshi shows the sections newer than the
 installed version when it offers an update, and the release's page on GitHub shows its own.
 
+## Unreleased
+
+- **Do a task with an agent**: **Do** in the list of tasks copies a prompt to paste into Claude Code. The agent does the task, asks you whether it's completed, and then marks it as done in Roshi.
+
 ## 0.2.0 — 2026-12-29
 
 - **A message for the next run**: tell a routine's next run something without changing its instructions, on the board, in the queue or while you review a report. Only that run gets it.

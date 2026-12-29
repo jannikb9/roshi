@@ -1,5 +1,5 @@
 /** The prompts that get an agent to work: you paste them into Claude. */
-import type { Task, Workspace } from "../types";
+import type { ActionItem, Task, Workspace } from "../types";
 
 const ROSHI = "/Applications/Roshi.app/Contents/MacOS/roshi";
 
@@ -54,3 +54,15 @@ Then tell me when it runs next, and remind me to use Run now once, so I can appr
 export const runPrompt = (workspace: Workspace, task: Pick<Task, "id" | "title">) => `Do the routine “${task.title}” from my Roshi workspace “${workspace.name}” now. This has to run on this Mac, where Roshi's data is.
 
 ${steps(`routine start ${task.id} --workspace ${workspace.id}`, "If it doesn't start the routine, tell me why and stop there.")}`;
+
+/** Has one action item done now. Whether it's done is for you to say, so the agent asks before it tells Roshi. */
+export const doPrompt = (workspace: Workspace, item: Pick<ActionItem, "id" | "title" | "description" | "ticket">) => `Do this task from my Roshi workspace “${workspace.name}”. This has to run on this Mac, where Roshi's data is.
+
+Task: ${item.title}${item.ticket ? `\nLinear ticket: ${item.ticket.name}, ${item.ticket.url}` : ""}${item.description ? `\n\n"""\n${item.description}\n"""` : ""}
+
+When you think it's done, tell me what you did and ask me to confirm that the task is completed. Wait for my answer. If something is missing, keep working on it and ask me again.
+
+Once I've confirmed, and only then, mark it as done in Roshi:
+${ROSHI} todo done ${item.id} --workspace ${workspace.id}
+
+If you can't finish the task, tell me what stopped you and leave it open in Roshi.`;

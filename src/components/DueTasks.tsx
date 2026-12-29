@@ -1,4 +1,4 @@
-import { Bot, CalendarClock, Check, Compass, GripVertical, History, Maximize2, Minimize2, Play, Power, PowerOff, Scan } from "lucide-react";
+import { Bot, CalendarClock, Compass, GripVertical, History, Maximize2, Minimize2, Power, PowerOff, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { runPrompt } from "../lib/agent";
 import { dayAndTime, scheduleText } from "../lib/schedule";
@@ -10,6 +10,7 @@ import { SaveError } from "./Dialogs";
 import { Markdown, firstLine } from "./Markdown";
 import { expiryText, RunDetail, RunIcon, UsefulMark } from "./RunHistory";
 import { NextMessage } from "./NextMessage";
+import { PromptButton } from "./PromptButton";
 import { Ghost, useDrag } from "./useDrag";
 import { Button, IconButton, Switch, Tooltip } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
@@ -257,29 +258,16 @@ export function DueTasks() {
   );
 }
 
-/** Runs a task now, wherever it is in line. Roshi can't start an agent, so it copies what to tell one. */
+/** Runs a task now, wherever it is in line. */
 function RunButton({ task, ...props }: { task: Task } & ComponentProps<typeof Button>) {
-  const workspace = useStore((s) => s.workspaces.find((w) => w.id === s.workspace));
-  const set = useStore((s) => s.set);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 4000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  if (!workspace) return null;
-  const copy = () =>
-    navigator.clipboard.writeText(runPrompt(workspace, task)).then(
-      () => setCopied(true),
-      (e) => set({ saveError: `The prompt wasn't copied: ${e}` }),
-    );
   return (
-    <Tooltip label="Copies a prompt that runs this routine now. Paste it into a Claude Code session on this Mac.">
-      <Button aria-label={`Run “${task.title}”`} onClick={() => void copy()} {...props}>
-        {copied ? <Check className="size-3.5" /> : <Play className="size-3.5" />}
-        <span aria-live="polite">{copied ? "Copied" : "Run"}</span>
-      </Button>
-    </Tooltip>
+    <PromptButton
+      action="Run"
+      title={task.title}
+      hint="Copies a prompt that runs this routine now. Paste it into a Claude Code session on this Mac."
+      prompt={(workspace) => runPrompt(workspace, task)}
+      {...props}
+    />
   );
 }
 

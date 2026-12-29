@@ -1,5 +1,6 @@
 import { Check, ChevronRight, Circle, CircleCheck, Copy, Link, Plus, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { doPrompt } from "../lib/agent";
 import { api } from "../lib/api";
 import { cn, runState, timeAgo } from "../lib/utils";
 import { linearIn, focusedSpace, sourceOf, useStore } from "../store";
@@ -11,6 +12,7 @@ import { Labels } from "./Labels";
 import { DeleteItem } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { byPriority, PrioritySelect, PriorityIcon, PriorityTag } from "./Priority";
+import { PromptButton } from "./PromptButton";
 import { RunIcon } from "./RunHistory";
 import { Button, IconButton, LinearIcon } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
@@ -115,6 +117,21 @@ function SuggestedRow({ suggestion, run, task }: { suggestion: Suggestion; run: 
   );
 }
 
+/** Has an agent do an action item, which marks it as done once you say that it is. */
+function DoButton({ item }: { item: ActionItem }) {
+  return (
+    <PromptButton
+      variant="outline"
+      // As wide as when it says “Copied”, so the title beside it doesn't move.
+      className="mt-1.5 mr-2.5 min-w-[84px] justify-center bg-bg"
+      action="Do"
+      title={item.title}
+      hint="Copies a prompt that does this task. Paste it into a Claude Code session on this Mac. It asks you before it marks the task as done."
+      prompt={(workspace) => doPrompt(workspace, item)}
+    />
+  );
+}
+
 function Row({ item, task, selected }: { item: ActionItem; task: Task | undefined; selected: boolean }) {
   const set = useStore((s) => s.set);
   const setDone = useStore((s) => s.setActionItemDone);
@@ -137,6 +154,7 @@ function Row({ item, task, selected }: { item: ActionItem; task: Task | undefine
         </span>
         {item.ticket && <span className="tabular shrink-0 text-[12px] leading-[18px] text-fg-subtle">{item.ticket.name}</span>}
       </button>
+      {!item.doneAt && <DoButton item={item} />}
     </div>
   );
 }
