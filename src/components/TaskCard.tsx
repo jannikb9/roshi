@@ -210,7 +210,7 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
   );
 }
 
-/** What a task can have done to it besides writing in it: its instructions, a message for its next run, its schedule, its history, whether it suggests tasks, disabling it, the other way to move it, and deleting it. */
+/** What a task can have done to it besides writing in it: whether it's enabled, its instructions, a message for its next run, its schedule, its history, whether it suggests tasks, the other way to move it, and deleting it. */
 function TaskMenu({ task }: { task: Task }) {
   const areas = useStore((s) => s.areas);
   const update = useStore((s) => s.updateTask);
@@ -235,6 +235,13 @@ function TaskMenu({ task }: { task: Task }) {
         };
         return (
           <>
+            {/* The menu stays open when something in it is switched, to show that it did. */}
+            <button type="button" role="switch" aria-checked={!task.disabled} onClick={() => void disable(task.id, !task.disabled)} className={item}>
+              <Power className="size-3.5" />
+              <span className="flex-1">Enabled</span>
+              <Switch checked={!task.disabled} />
+            </button>
+            <MenuLine />
             <button
               type="button"
               onClick={() => {
@@ -279,22 +286,10 @@ function TaskMenu({ task }: { task: Task }) {
               <History className="size-3.5" />
               Run history
             </button>
-            {/* The menu stays open, to show that it switched. */}
             <button type="button" role="switch" aria-checked={!task.noSuggestions} onClick={() => void setNoSuggestions(task.id, !task.noSuggestions)} className={item}>
               <ListTodo className="size-3.5" />
               <span className="flex-1">Suggested tasks</span>
               <Switch checked={!task.noSuggestions} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                close();
-                void disable(task.id, !task.disabled);
-              }}
-              className={item}
-            >
-              {task.disabled ? <Power className="size-3.5" /> : <PowerOff className="size-3.5" />}
-              {task.disabled ? "Enable" : "Disable"}
             </button>
             <MenuLine />
             {(groups.length > 0 || task.areaId) && (
