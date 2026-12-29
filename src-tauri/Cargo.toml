@@ -1,6 +1,6 @@
 [package]
 name = "roshi"
-version = "0.1.0"
+version = "0.2.0"
 description = "A queue of routines for your coding agent"
 authors = ["Jannik Bertram"]
 license = "MIT"

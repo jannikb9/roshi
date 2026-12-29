@@ -3,11 +3,13 @@
 What's new in each release, for people using the app: Roshi shows the sections newer than the
 installed version when it offers an update, and the release's page on GitHub shows its own.
 
-## Unreleased
+## 0.2.0 — 2026-12-29
 
 - **A message for the next run**: tell a routine's next run something without changing its instructions, on the board, in the queue or while you review a report. Only that run gets it.
 - **Routines without suggested tasks**: turn them off for a routine that has nothing to follow up on, like a food plan, in its menu on the board or in the queue.
 - **Notes as speech bubbles**: drag a note's right edge to make it wider or narrower, or double-click it to go back.
+- **Routines without instructions**: they're in the queue too, as a title and details can be enough. Disable one that isn't ready.
+- **A tidier list of tasks**: suggested tasks are folded below your own, and a Linear ticket's number or link can be copied with a click.
 - **Updates in the app**: Roshi checks GitHub for a new version, shows what's new, and installs it when you say so. **Check for Updates…** in the Roshi menu does it right away.
 
 ## 0.1.0 — 2026-12-28
