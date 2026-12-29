@@ -176,7 +176,8 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
   const [hasMessage] = useState(() => !!task.message || field === "message");
   const done = () => edit(null);
   return (
-    <div data-card data-editor className={cn(card, "border-accent")}>
+    // `relative` gives it a layer of its own. Without one, WebKit leaves part of it on the board once it's gone.
+    <div data-card data-editor className={cn(card, "relative border-accent")}>
       {/* The text keeps the focus until the dialog takes it, which saves it. By keyboard the menu leads there. */}
       <div className="mt-0.5 flex shrink-0 flex-col gap-1.5">
         <CircleDashed className="size-3.5 text-fg-faint" />
