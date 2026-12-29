@@ -1,5 +1,5 @@
-import { Bot, BotOff, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import { Bot, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { scheduleText } from "../lib/schedule";
 import { cn, runState } from "../lib/utils";
 import { useStore, type Place } from "../store";
@@ -97,12 +97,6 @@ export function TaskCard({ task }: { task: Task }) {
   );
 }
 
-/** Whether a task has instructions. */
-function InstructionsIcon({ task }: { task: Task }) {
-  const Icon = task.agentPrompt ? Bot : BotOff;
-  return <Icon role="img" aria-label={task.agentPrompt ? "Has instructions" : "No instructions"} className="size-3.5" />;
-}
-
 function TaskText({ task }: { task: Task }) {
   const all = useStore((s) => s.runs);
   const runs = all.filter((r) => r.taskId === task.id);
@@ -117,11 +111,13 @@ function TaskText({ task }: { task: Task }) {
     <>
       <span className="mt-0.5 flex shrink-0 flex-col gap-1.5">
         <CircleDashed className="size-3.5 text-fg-faint" />
-        <Tooltip label={task.agentPrompt ? "Has instructions" : "No instructions"} side="left">
-          <span data-prompt className={cn("hover:text-fg", task.agentPrompt ? "text-fg-subtle" : "text-fg-faint")}>
-            <InstructionsIcon task={task} />
-          </span>
-        </Tooltip>
+        {task.agentPrompt && (
+          <Tooltip label="Has instructions" side="left">
+            <span data-prompt className="text-fg-subtle hover:text-fg">
+              <Bot role="img" aria-label="Has instructions" className="size-3.5" />
+            </span>
+          </Tooltip>
+        )}
       </span>
       <span className="min-w-0 flex-1">
         <span className={cn(title, "block break-words", task.disabled && "text-fg-subtle!")}>{task.title}</span>
@@ -170,39 +166,44 @@ function TaskText({ task }: { task: Task }) {
   );
 }
 
-/** The card with its title and details to write in, and on its left the way to its instructions. */
+/** The card with its title and details to write in, and on its left the way to its instructions if it has some. */
 function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "notes" | "message"; fresh?: boolean }) {
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateTask);
   const tell = useStore((s) => s.setTaskMessage);
   const set = useStore((s) => s.set);
+  // Without a message, only the menu leads to writing one. As it was at first, so a run that takes the message doesn't take the field away.
+  const [hasMessage] = useState(() => !!task.message || field === "message");
   const done = () => edit(null);
-  const label = task.agentPrompt ? "Edit instructions" : "Add instructions";
   return (
     <div data-card data-editor className={cn(card, "border-accent")}>
       {/* The text keeps the focus until the dialog takes it, which saves it. By keyboard the menu leads there. */}
       <div className="mt-0.5 flex shrink-0 flex-col gap-1.5">
         <CircleDashed className="size-3.5 text-fg-faint" />
-        <Tooltip label={label} side="left">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={label}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => set({ promptOf: task.id })}
-            className={cn("-m-1 rounded p-1 hover:bg-bg-hover hover:text-fg", task.agentPrompt ? "text-fg-subtle" : "text-fg-faint")}
-          >
-            <InstructionsIcon task={task} />
-          </button>
-        </Tooltip>
+        {task.agentPrompt && (
+          <Tooltip label="Edit instructions" side="left">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Edit instructions"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => set({ promptOf: task.id })}
+              className="-m-1 rounded p-1 text-fg-subtle hover:bg-bg-hover hover:text-fg"
+            >
+              <Bot aria-hidden className="size-3.5" />
+            </button>
+          </Tooltip>
+        )}
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <Editable label="Routine" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
         <Editable label="Details" value={task.notes ?? ""} multiline placeholder="Add details" focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
-        <div className={cn(message, "flex text-fg-muted")}>
-          <MessageSquare aria-hidden className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
-          <Editable label="Message for the next run" value={task.message} multiline placeholder="Add a message for the next run" focus={field === "message"} onSave={(text) => void tell(task.id, text)} onDone={done} className="min-w-0 flex-1" />
-        </div>
+        {hasMessage && (
+          <div className={cn(message, "flex text-fg-muted")}>
+            <MessageSquare aria-hidden className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
+            <Editable label="Message for the next run" value={task.message} multiline placeholder="Add a message for the next run" focus={field === "message"} onSave={(text) => void tell(task.id, text)} onDone={done} className="min-w-0 flex-1" />
+          </div>
+        )}
       </div>
     </div>
   );

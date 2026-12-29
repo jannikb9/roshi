@@ -7,6 +7,7 @@ installed version when it offers an update, and the release's page on GitHub sho
 
 - **Do a task with an agent**: **Do** in the list of tasks copies a prompt to paste into Claude Code. The agent does the task, asks you whether it's completed, and then marks it as done in Roshi.
 - **No Linear, no reminder**: dismiss the line below a task that offers to connect Linear, for each workspace. Settings still has it.
+- **A quieter card**: editing a routine on the board no longer offers a message for the next run below its details, and a routine without instructions has no icon for them. Both are in the routine's menu.
 
 ## 0.2.0 — 2026-12-29
 
