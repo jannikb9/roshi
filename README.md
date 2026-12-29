@@ -15,13 +15,17 @@
   <img src="https://img.shields.io/badge/platform-macOS-lightgrey" alt="macOS on Apple Silicon and Intel">
 </p>
 
+<p align="center">
+  <a href="docs/roshi.mp4"><img src="docs/roshi.webp" alt="A short video: routines are put on a board, an agent takes them one after the other, and you read its report, add a suggested task and leave a message for the next run."></a>
+</p>
+
 Roshi is a free, open-source macOS app for the work you'd like an agent to do again and again: watch session recordings, group support questions, hunt flaky tests, read competitors' changelogs. You write each one down as a **routine**. Your agent wakes up on a schedule, takes the next routine, and hands in a **report** with suggested tasks. You keep what's worth doing.
 
 The scheduled setup is made for **Claude Code** in the Claude desktop app. Any other agent that can run a shell command on your Mac can use the `roshi` command too.
 
 <img src="docs/queue.jpg" alt="Roshi's queue: reports to review, a routine in progress, routines on a schedule and what comes next. The open report says that a button stays disabled after autofill in 4 of 10 sessions, and suggests two tasks.">
 
-<sub>The data in these pictures is made up.</sub>
+<sub>The data in the video and the pictures is made up.</sub>
 
 ## Why not just a scheduled prompt?
 
