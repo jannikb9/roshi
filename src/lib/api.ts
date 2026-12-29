@@ -16,12 +16,12 @@ interface Rows {
   tasks: { id: number; spaceId: number; groupId: number | null; title: string; notes: string; agentPrompt: string; message: string; schedule: Schedule | null; disabled: boolean; noSuggestions: boolean }[];
   runs: (Omit<Run, "id" | "taskId" | "suggestions"> & { id: number; taskId: number; suggestions: (Omit<Suggestion, "id"> & { id: number })[] })[];
   actionItems: (Omit<ActionItem, "id" | "suggestionId"> & { id: number; suggestionId: number | null })[];
-  notes: { id: number; text: string; color: string; x: number; y: number }[];
+  notes: { id: number; text: string; color: string; x: number; y: number; width: number }[];
   settings: Settings;
 }
 
 const toSpace = (row: Rows["spaces"][number]): Space => ({ ...row, id: String(row.id), color: asColor(row.color) });
-const toNote = ({ id, text, color, x, y }: Rows["notes"][number]): Note => ({ id: String(id), text, color: asColor(color), x, y });
+const toNote = ({ id, text, color, x, y, width }: Rows["notes"][number]): Note => ({ id: String(id), text, color: asColor(color), x, y, width });
 const toArea = (row: Rows["groups"][number]): Area => ({ id: String(row.id), spaceId: String(row.spaceId), name: row.name, icon: asIcon(row.icon), color: asColor(row.color) });
 const toTask = (row: Rows["tasks"][number]): Task => ({
   id: String(row.id),
@@ -135,8 +135,8 @@ export const api = {
   },
 
   /** One that's there already stays where it is: see `arrange`. */
-  saveNote: async (id: string | null, { text, color, x, y }: Omit<Note, "id">): Promise<Note> =>
-    isTauri ? toNote(await invoke("save_note", { id: num(id), text, color, x, y })) : { id: mockId(id), text, color, x, y },
+  saveNote: async (id: string | null, { text, color, x, y, width }: Omit<Note, "id">): Promise<Note> =>
+    isTauri ? toNote(await invoke("save_note", { id: num(id), text, color, x, y, width })) : { id: mockId(id), text, color, x, y, width },
 
   deleteNote: async (id: string): Promise<void> => (isTauri ? invoke("delete_note", { id: num(id) }) : undefined),
 

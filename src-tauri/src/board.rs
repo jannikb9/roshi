@@ -44,7 +44,14 @@ pub struct Note {
     pub color: String,
     pub x: i64,
     pub y: i64,
+    /// Boards saved before notes had one don't say.
+    #[serde(default = "note_width")]
+    pub width: i64,
     pub created_at: i64,
+}
+
+fn note_width() -> i64 {
+    220
 }
 
 /// Where a problem space or a note goes on the board.
@@ -188,7 +195,7 @@ fn space_from_row(row: &Row) -> rusqlite::Result<Space> {
 }
 
 pub(crate) fn note_from_row(row: &Row) -> rusqlite::Result<Note> {
-    Ok(Note { id: row.get("id")?, text: row.get("text")?, color: row.get("color")?, x: row.get("x")?, y: row.get("y")?, created_at: row.get("created_at")? })
+    Ok(Note { id: row.get("id")?, text: row.get("text")?, color: row.get("color")?, x: row.get("x")?, y: row.get("y")?, width: row.get("width")?, created_at: row.get("created_at")? })
 }
 
 fn group_from_row(row: &Row) -> rusqlite::Result<Group> {
@@ -301,7 +308,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 15] = [
+const UPGRADES: [&str; 16] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -350,6 +357,7 @@ const UPGRADES: [&str; 15] = [
     "ALTER TABLE tasks ADD COLUMN message TEXT NOT NULL DEFAULT '';
     ALTER TABLE runs ADD COLUMN message TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE tasks ADD COLUMN no_suggestions INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE notes ADD COLUMN width INTEGER NOT NULL DEFAULT 220;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -576,13 +584,13 @@ impl Store {
 
     /// Creates a note at `x`, `y`, or changes the one with `id` (which stays where it is: see `arrange`).
     /// It can be empty, as it is until something is written in it.
-    pub fn save_note(&self, id: Option<i64>, text: &str, color: &str, x: i64, y: i64) -> Result<Note> {
+    pub fn save_note(&self, id: Option<i64>, text: &str, color: &str, x: i64, y: i64, width: i64) -> Result<Note> {
         let text = text.trim();
         let saved = match id {
-            Some(id) => self.conn.query_row("UPDATE notes SET text = ?2, color = ?3 WHERE id = ?1 RETURNING *", params![id, text, color], note_from_row),
+            Some(id) => self.conn.query_row("UPDATE notes SET text = ?2, color = ?3, width = ?4 WHERE id = ?1 RETURNING *", params![id, text, color, width], note_from_row),
             None => self.conn.query_row(
-                "INSERT INTO notes (text, color, x, y, created_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *",
-                params![text, color, x, y, now_ms()],
+                "INSERT INTO notes (text, color, x, y, width, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING *",
+                params![text, color, x, y, width, now_ms()],
                 note_from_row,
             ),
         };
@@ -944,8 +952,8 @@ pub async fn arrange(workspace: i64, spaces: Vec<Position>, notes: Vec<Position>
 }
 
 #[tauri::command]
-pub async fn save_note(workspace: i64, id: Option<i64>, text: String, color: String, x: i64, y: i64) -> Result<Note> {
-    with_store(workspace, move |s| s.save_note(id, &text, &color, x, y)).await
+pub async fn save_note(workspace: i64, id: Option<i64>, text: String, color: String, x: i64, y: i64, width: i64) -> Result<Note> {
+    with_store(workspace, move |s| s.save_note(id, &text, &color, x, y, width)).await
 }
 
 #[tauri::command]
@@ -1090,18 +1098,18 @@ mod tests {
         let (dir, store) = fixture("arranges");
         let (a, b) = (store.save_space(None, "A", "", "gray").unwrap(), store.save_space(None, "B", "", "gray").unwrap());
         assert_eq!((a.x, a.y), (None, None));
-        let note = store.save_note(None, "", "amber", 5, -6).unwrap();
+        let note = store.save_note(None, "", "amber", 5, -6, 220).unwrap();
         store.arrange(&[Position { id: a.id, x: -40, y: 80 }], &[Position { id: note.id, x: 7, y: 8 }, Position { id: 999, x: 0, y: 0 }]).unwrap();
         // Writing in them doesn't move them.
         store.save_space(Some(a.id), "A!", "", "blue").unwrap();
-        store.save_note(Some(note.id), " Look here ", "pink", 0, 0).unwrap();
+        store.save_note(Some(note.id), " Look here ", "pink", 0, 0, 340).unwrap();
         let board = store.board().unwrap();
         assert_eq!((board.spaces[0].x, board.spaces[0].y, board.spaces[1].x), (Some(-40), Some(80), b.x));
         let saved = &board.notes[0];
-        assert_eq!((saved.text.as_str(), saved.color.as_str(), saved.x, saved.y), ("Look here", "pink", 7, 8));
+        assert_eq!((saved.text.as_str(), saved.color.as_str(), saved.x, saved.y, saved.width), ("Look here", "pink", 7, 8, 340));
         store.delete_note(note.id).unwrap();
         assert!(store.board().unwrap().notes.is_empty());
-        assert!(store.save_note(Some(note.id), "x", "pink", 0, 0).is_err());
+        assert!(store.save_note(Some(note.id), "x", "pink", 0, 0, 220).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

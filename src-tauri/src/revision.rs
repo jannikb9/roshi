@@ -352,7 +352,7 @@ impl Contents {
             tx.execute("INSERT INTO spaces (id, name, question, color, created_at, x, y, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![s.id, s.name, s.question, s.color, s.created_at, s.x, s.y, s.position])?;
         }
         for n in &self.notes {
-            tx.execute("INSERT INTO notes (id, text, color, x, y, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![n.id, n.text, n.color, n.x, n.y, n.created_at])?;
+            tx.execute("INSERT INTO notes (id, text, color, x, y, width, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![n.id, n.text, n.color, n.x, n.y, n.width, n.created_at])?;
         }
         for g in &self.groups {
             tx.execute(
@@ -642,7 +642,7 @@ mod tests {
         store.set_task_no_suggestions(done, true).unwrap();
         store.set_task_message(done, "Skip phones").unwrap();
         store.arrange(&[Position { id: space, x: -40, y: 80 }], &[]).unwrap();
-        store.save_note(None, "Ask support", "amber", 5, -6).unwrap();
+        store.save_note(None, "Ask support", "amber", 5, -6, 340).unwrap();
         (done, other)
     }
 
@@ -688,6 +688,10 @@ mod tests {
         before.runs.iter_mut().for_each(|run| (run.memory, run.message) = (None, String::new()));
         before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled, task.no_suggestions, task.message) = (None, None, false, false, String::new()));
         before.spaces.iter_mut().for_each(|space| (space.x, space.y, space.position) = (None, None, 0));
+        // From before they had a width.
+        let mut note = serde_json::to_value(&before.notes[0]).unwrap();
+        note.as_object_mut().unwrap().remove("width").unwrap();
+        assert_eq!(serde_json::from_value::<Note>(note).unwrap().width, 220);
         before.notes.clear();
         let mut board = serde_json::to_value(&before).unwrap();
         board.as_object_mut().unwrap().remove("notes").unwrap();

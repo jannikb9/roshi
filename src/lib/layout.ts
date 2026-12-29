@@ -8,7 +8,10 @@ export interface Box extends Position {
 /** What stays free above a problem space, for its label, which is larger the further out the board is zoomed. */
 const ROOM = 72;
 
+/** How wide a new note is, and how far its edge can be dragged. */
 export const NOTE_WIDTH = 220;
+export const NOTE_MIN_WIDTH = 140;
+export const NOTE_MAX_WIDTH = 480;
 
 const boxOf = (el: HTMLElement, id: string): Box => ({ id, x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
 
@@ -33,7 +36,7 @@ export function pushes(boxes: Box[]): Map<string, number> {
   return down;
 }
 
-/** The problem space a note is on, by the middle of its first line, which goes where that goes. Where one has grown over another, it's the lower one's. */
+/** The problem space a note is on, by a point on its first line, which goes where that goes. Where one has grown over another, it's the lower one's. The point is the same at any width, so that resizing a note doesn't put it on another. */
 export function under(note: Point, boxes: Box[]): string | undefined {
   const [x, y] = [note.x + NOTE_WIDTH / 2, note.y + 20];
   return boxes.filter((b) => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height).sort((a, b) => b.y - a.y)[0]?.id;

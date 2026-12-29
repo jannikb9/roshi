@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
-import { noteBoxes, pushes, spaceBoxes, under } from "./lib/layout";
+import { NOTE_WIDTH, noteBoxes, pushes, spaceBoxes, under } from "./lib/layout";
 import * as mock from "./mock";
 import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Workspace } from "./types";
 
@@ -154,7 +154,7 @@ interface State {
    * on, everything stays where it is then, instead of being laid out by the board.
    */
   arrange: (to?: { space?: Position; note?: Position }) => Promise<void>;
-  updateNote: (id: string, change: Partial<Pick<Note, "text" | "color">>) => Promise<void>;
+  updateNote: (id: string, change: Partial<Pick<Note, "text" | "color" | "width">>) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
   updateSpace: (id: string, change: Partial<Pick<Space, "name" | "question" | "color">>) => Promise<void>;
   updateArea: (id: string, change: Partial<Pick<Area, "name" | "icon" | "color">>) => Promise<void>;
@@ -745,7 +745,7 @@ export const useStore = create<State>((set, get) => {
     get().focusSpace(space.id);
   },
   createNote: async (at) => {
-    const note = await created(() => api.saveNote(null, { text: "", color: "amber", x: Math.round(at.x), y: Math.round(at.y) }));
+    const note = await created(() => api.saveNote(null, { text: "", color: "amber", x: Math.round(at.x), y: Math.round(at.y), width: NOTE_WIDTH }));
     if (!note) return;
     set((s) => ({ view: "board", notes: [...s.notes, note], editing: { type: "note", id: note.id, fresh: true } }));
     // It's next to or on something, which mustn't be laid out elsewhere when another one grows.

@@ -42,6 +42,7 @@ export interface Note {
   color: Color;
   x: number;
   y: number;
+  width: number;
 }
 
 export interface Point {
