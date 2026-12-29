@@ -7,6 +7,7 @@ mod link;
 mod menu;
 mod revision;
 mod schedule;
+mod updates;
 mod webview;
 mod workspace;
 
@@ -29,6 +30,8 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .setup(|app| {
             menu::install(app)?;
             webview::render_at_display_rate(app);
@@ -90,6 +93,9 @@ pub fn run() {
             linear::create_ticket,
             linear::open_ticket,
             link::open_link,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

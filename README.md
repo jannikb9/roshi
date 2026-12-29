@@ -39,7 +39,7 @@ One scheduled prompt is fine. With ten, you get ten schedules, reports scattered
 curl -fsSL https://raw.githubusercontent.com/jannikb9/roshi/main/install.sh | sh
 ```
 
-This puts Roshi in Applications and the `roshi` command in `~/.local/bin`. It runs on macOS, on Apple Silicon and Intel. Run it again to update.
+This puts Roshi in Applications and the `roshi` command in `~/.local/bin`. It runs on macOS, on Apple Silicon and Intel. Roshi offers new versions itself. If you have 0.1.0, run this once more to get there.
 
 The app isn't notarized by Apple. The installer avoids the warning that macOS shows for such apps when a browser downloaded them. If you'd rather not run it, you can [read it](install.sh) or [build Roshi yourself](CONTRIBUTING.md).
 
@@ -101,7 +101,7 @@ What an agent can reach is up to the agent. For recordings, analytics or support
 
 ### Does my data leave my Mac?
 
-Roshi has no account, no server and no analytics. Boards and reports are in a database on your Mac. It contacts only Linear, and only if you connect it; that login is in your keychain. What your agent sends to its model is up to the agent.
+Roshi has no account, no server and no analytics. Boards and reports are in a database on your Mac. It contacts GitHub to check for new versions, and Linear only if you connect it; that login is in your keychain. What your agent sends to its model is up to the agent.
 
 ### Does Roshi run the agent?
 

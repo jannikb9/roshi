@@ -1,11 +1,12 @@
-//! The native menu bar: Tauri's default menus plus "Settings…" (⌘,) in the app's menu, "Save…" (⌘S)
-//! and "Revisions" (⇧⌘S) in the File menu, and "Reload" (⌘R) in the View menu.
+//! The native menu bar: Tauri's default menus plus "Check for Updates…" and "Settings…" (⌘,) in the
+//! app's menu, "Save…" (⌘S) and "Revisions" (⇧⌘S) in the File menu, and "Reload" (⌘R) in the View menu.
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{App, Emitter, Manager};
 
 const RELOAD_ID: &str = "reload";
 const SETTINGS_ID: &str = "settings";
+const UPDATES_ID: &str = "check-for-updates";
 const SAVE_ID: &str = "save";
 const REVISIONS_ID: &str = "revisions";
 
@@ -15,7 +16,8 @@ pub fn install(app: &App) -> tauri::Result<()> {
     // The app's own menu comes first, with About and a line after it.
     if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
         let settings = MenuItem::with_id(handle, SETTINGS_ID, "Settings…", true, Some("CmdOrCtrl+,"))?;
-        app_menu.insert_items(&[&settings, &PredefinedMenuItem::separator(handle)?], 2)?;
+        let updates = MenuItem::with_id(handle, UPDATES_ID, "Check for Updates…", true, None::<&str>)?;
+        app_menu.insert_items(&[&updates, &settings, &PredefinedMenuItem::separator(handle)?], 2)?;
     }
     for item in menu.items()? {
         if let MenuItemKind::Submenu(submenu) = item {
@@ -37,6 +39,8 @@ pub fn install(app: &App) -> tauri::Result<()> {
             }
         } else if event.id() == SETTINGS_ID {
             let _ = app.emit("open-settings", ());
+        } else if event.id() == UPDATES_ID {
+            let _ = app.emit("check-for-updates", ());
         } else if event.id() == SAVE_ID {
             let _ = app.emit("open-save", ());
         } else if event.id() == REVISIONS_ID {

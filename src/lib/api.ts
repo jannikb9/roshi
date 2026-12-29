@@ -1,7 +1,8 @@
-import { convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
+import { Channel, convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Workspace } from "../types";
+import type { ActionItem, Area, AvailableUpdate, DownloadProgress, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Workspace } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -332,6 +333,22 @@ export const api = {
     const made = await invoke<Omit<Workspace, "id"> & { id: number }>("import_workspace", { name, path });
     return { ...made, id: String(made.id) };
   },
+
+  appVersion: async (): Promise<string> => (isTauri ? getVersion() : "0.0.0"),
+
+  /** The latest release, if it's newer than the running app. */
+  checkUpdate: async (): Promise<AvailableUpdate | null> => (isTauri ? invoke("check_update") : mock.checkUpdate()),
+
+  /** Downloads what `checkUpdate` found. */
+  downloadUpdate: async (onProgress: (progress: DownloadProgress) => void): Promise<void> => {
+    if (!isTauri) return mock.downloadUpdate(onProgress);
+    const channel = new Channel<DownloadProgress>();
+    channel.onmessage = onProgress;
+    await invoke("download_update", { onProgress: channel });
+  },
+
+  /** Installs what was downloaded and restarts the app, so this only ends if it fails. */
+  installUpdate: async (): Promise<void> => (isTauri ? invoke("install_update") : mock.installUpdate()),
 
   /** Where a frame gets one of a run's artifacts. In the app that's artifact.rs, where a run's files are next to each other. */
   artifactUrl: (runId: string, name: string): string =>

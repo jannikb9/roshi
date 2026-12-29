@@ -100,6 +100,8 @@ interface State {
   settingsOf: SettingsSection | null;
   /** Set while the board is being saved as a revision, or while those saved are listed. */
   revisions: "save" | "list" | null;
+  /** Whether the dialog with a new version, or without one, is open. */
+  updateOpen: boolean;
   /** The action item that's open, or with `null` the first. The title of a `fresh` one is there to be typed over. */
   actionAt: { id: string; fresh?: boolean } | null;
   /** Whether a task is being dragged, and where it would go if it were dropped now. */
@@ -220,7 +222,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "paused" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "updateOpen" | "paused" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -509,6 +511,7 @@ export const useStore = create<State>((set, get) => {
   due: null,
   settingsOf: null,
   revisions: null,
+  updateOpen: false,
   dragging: false,
   dropAt: null,
   dropSlot: null,

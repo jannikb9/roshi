@@ -46,5 +46,11 @@
       "signingIdentity": "-"
     },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk0Rjk3NzBFNUYyNzBEQTQKUldTa0RTZGZEbmY1bEdpeFY3UTZWYkV3WGhvQ2lmQ3h1RUl4ekRLMGpvZkJqWWJGSkhDWS9Ka1MK",
+      "endpoints": ["https://github.com/jannikb9/roshi/releases/latest/download/latest.json"]
+    }
   }
 }

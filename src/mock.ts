@@ -5,7 +5,7 @@
 import { timesAround } from "./lib/schedule";
 import { runState } from "./lib/utils";
 import type { Board, Sample } from "./lib/api";
-import type { ActionItem, Area, Counts, Due, DueOrder, PickedBoard, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team, TeamLabel, Workspace } from "./types";
+import type { ActionItem, Area, AvailableUpdate, Counts, DownloadProgress, Due, DueOrder, PickedBoard, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team, TeamLabel, Workspace } from "./types";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -693,3 +693,25 @@ export function openWorkspace(from: string, to: string, { spaces, areas, tasks, 
   Object.assign(settings, next.board.settings);
   return next.board;
 }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `localStorage["mock-update"]` = "1" offers what CHANGELOG.md has as an update from 0.0.0. With "fail" its download fails halfway. */
+export async function checkUpdate(): Promise<AvailableUpdate | null> {
+  if (!localStorage.getItem("mock-update")) return null;
+  const { default: changelog } = await import("../CHANGELOG.md?raw");
+  const version = /^## (\d\S*)/m.exec(changelog)?.[1];
+  return version ? { version, currentVersion: "0.0.0", changelog } : null;
+}
+
+export async function downloadUpdate(onProgress: (progress: DownloadProgress) => void) {
+  const total = 14_000_000;
+  for (let downloaded = 0; downloaded <= total; downloaded += 700_000) {
+    onProgress({ downloaded, total });
+    if (downloaded > total / 2 && localStorage.getItem("mock-update") === "fail") throw "GitHub stopped answering.";
+    await sleep(100);
+  }
+}
+
+/** The app would restart, so in the browser it stays at that. */
+export const installUpdate = () => sleep(600).then(() => new Promise<void>(() => {}));

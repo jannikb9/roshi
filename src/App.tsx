@@ -14,6 +14,7 @@ import { ScheduleDialog } from "./components/Schedule";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { isTauri } from "./lib/api";
 import { hasAgents, useStore } from "./store";
 
@@ -60,6 +61,7 @@ export default function App() {
       <RunHistory />
       <Settings />
       <Revisions />
+      <UpdateDialog />
     </TooltipPrimitive.Provider>
   );
 }
@@ -114,14 +116,14 @@ function useAgentChanges() {
 /** In place of any other dialog, unless an agent prompt is being written or a schedule picked. */
 function openSettings() {
   const s = useStore.getState();
-  if (s.promptOf || s.scheduleOf || s.revisions || s.switching) return;
+  if (s.promptOf || s.scheduleOf || s.revisions || s.updateOpen || s.switching) return;
   s.set({ workspacesOpen: false, settingsOf: s.settingsOf ?? "general", shortcutsOpen: false, connectOpen: null, history: null });
 }
 
 /** As `openSettings`. One that's open already stays: it may be asking or at work. */
 function openRevisions(which: "save" | "list") {
   const s = useStore.getState();
-  if (s.promptOf || s.scheduleOf || s.revisions || s.switching) return;
+  if (s.promptOf || s.scheduleOf || s.revisions || s.updateOpen || s.switching) return;
   s.set({ workspacesOpen: false, revisions: which, settingsOf: null, shortcutsOpen: false, connectOpen: null, history: null });
 }
 
@@ -139,7 +141,7 @@ function useShortcuts() {
         e.preventDefault();
         return openRevisions(e.shiftKey ? "list" : "save");
       }
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.switching || s.shortcutsOpen || s.connectOpen || s.promptOf || s.scheduleOf || s.history || s.settingsOf || s.revisions) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || s.switching || s.shortcutsOpen || s.connectOpen || s.promptOf || s.scheduleOf || s.history || s.settingsOf || s.revisions || s.updateOpen) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) {
         if (e.key === "Escape") e.target.blur();
         return;

@@ -337,5 +337,19 @@ export interface Replacement {
   lost: string[];
 }
 
+/** A newer release than the running app. */
+export interface AvailableUpdate {
+  version: string;
+  currentVersion: string;
+  /** CHANGELOG.md as of `version`: `## <version> — <date>` sections, the newest first. */
+  changelog: string;
+}
+
+export interface DownloadProgress {
+  downloaded: number;
+  /** In bytes, or `null` if the server doesn't say. */
+  total: number | null;
+}
+
 /** The parts of the Settings dialog. */
 export type SettingsSection = "general" | "integrations";

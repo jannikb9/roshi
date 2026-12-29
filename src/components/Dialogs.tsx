@@ -9,12 +9,12 @@ import { Button, Kbd } from "./ui";
 /** Whether something is being written in place: then Esc only ends that. */
 const isWriting = () => !!document.activeElement?.matches("[data-editing]");
 
-export function Sheet({ open, onClose, keep, title, children, className }: { open: boolean; onClose: () => void; /** Clicking beside it doesn't close it. */ keep?: boolean; title: string; children: ReactNode; className?: string }) {
+export function Sheet({ open, onClose, keep, quiet, title, children, className }: { open: boolean; onClose: () => void; /** Clicking beside it doesn't close it. */ keep?: boolean; /** It opens by itself, so no button gets the keys: they may be meant for something else. */ quiet?: boolean; title: string; children: ReactNode; className?: string }) {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50" />
-        <Dialog.Content aria-describedby={undefined} onInteractOutside={(e) => keep && e.preventDefault()} onEscapeKeyDown={(e) => isWriting() && e.preventDefault()} className={cn("fixed top-1/2 left-1/2 z-50 outline-none -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-bg-raised p-5 shadow-2xl shadow-black/40", className)}>
+        <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => { if (!quiet) return; e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }} onInteractOutside={(e) => keep && e.preventDefault()} onEscapeKeyDown={(e) => isWriting() && e.preventDefault()} className={cn("fixed top-1/2 left-1/2 z-50 outline-none -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-bg-raised p-5 shadow-2xl shadow-black/40", className)}>
           <Dialog.Title className="text-[14px] font-semibold text-fg">{title}</Dialog.Title>
           {children}
         </Dialog.Content>
