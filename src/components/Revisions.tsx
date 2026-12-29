@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { cn, plural } from "../lib/utils";
 import { useStore } from "../store";
 import type { Counts, PickedBoard, Replacement, Revision } from "../types";
-import { Sheet } from "./Dialogs";
+import { ConfirmDelete, Sheet } from "./Dialogs";
 import { Button, IconButton } from "./ui";
 
 const note = "text-[12px] leading-[18px] text-fg-subtle";
@@ -88,7 +88,7 @@ function RevisionList() {
   const [revisions, setRevisions] = useState<Revision[] | null>(null);
   const [picked, setPicked] = useState<{ id: string; replacement: Replacement } | null>(null);
   const [file, setFile] = useState<PickedBoard | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<Revision | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -157,12 +157,16 @@ function RevisionList() {
     });
   const remove = (id: string) =>
     attempt(async () => {
-      await api.deleteRevision(id);
-      setDeleting(null);
+      try {
+        await api.deleteRevision(id);
+      } finally {
+        setDeleting(null);
+      }
       await list();
     });
 
   if (picked) return <ConfirmRestore replacement={picked.replacement} busy={busy} onCancel={() => !busy && setPicked(null)} onRestore={() => void putBack(picked)} />;
+  if (deleting) return <ConfirmDelete title={`Delete “${deleting.name}”?`} text="This can't be undone. The board stays as it is." busy={busy} onCancel={() => !busy && setDeleting(null)} onDelete={() => void remove(deleting.id)} />;
   if (file) {
     const cancel = () => {
       if (busy) return;
@@ -206,23 +210,12 @@ function RevisionList() {
                 {contentsOf(r.counts)}
               </div>
             </div>
-            {deleting === r.id ? (
-              <>
-                <Button onClick={() => setDeleting(null)}>Keep</Button>
-                <Button variant="outline" className="text-del hover:text-del" disabled={busy} onClick={() => void remove(r.id)}>
-                  Delete for good
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button variant="outline" disabled={busy} onClick={() => void look(r)}>
-                  Restore…
-                </Button>
-                <IconButton label="Delete" aria-label={`Delete ${r.name}`} className="size-7" onClick={() => setDeleting(r.id)}>
-                  <Trash2 className="size-3.5" />
-                </IconButton>
-              </>
-            )}
+            <Button variant="outline" disabled={busy} onClick={() => void look(r)}>
+              Restore…
+            </Button>
+            <IconButton label="Delete" aria-label={`Delete ${r.name}`} className="size-7" disabled={busy} onClick={() => setDeleting(r)}>
+              <Trash2 className="size-3.5" />
+            </IconButton>
           </li>
         ))}
         {revisions?.length === 0 && <li className={cn("p-2", note)}>Nothing is saved yet.</li>}

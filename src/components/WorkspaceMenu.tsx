@@ -22,7 +22,7 @@ export function WorkspaceMenu() {
   };
   const elsewhere = s.workspaces.reduce((n, w) => n + (w.id === here.id ? 0 : w.toReview), 0);
   const all = [plural(s.spaces.length, "topic"), plural(s.tasks.length, "routine"), plural(s.runs.length, "run"), plural(s.actionItems.length, "task")];
-  const warning = `Deletes this workspace for good, with ${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}, and its revisions. To keep a copy, export it first under File, Revisions.${
+  const warning = `This deletes the workspace for good, with ${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}, and its revisions. To keep a copy, export it first under File, Revisions.${
     s.settings.agent ? ` Also delete the scheduled task ${scheduleName(here)} in Claude.` : ""
   }`;
 
@@ -41,7 +41,13 @@ export function WorkspaceMenu() {
         </Tooltip>
       </div>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={4} className="z-50 w-[252px] rounded-md border border-border bg-bg-raised p-1.5 text-[12.5px] text-fg-muted shadow-lg shadow-black/20 outline-none">
+        <Popover.Content
+          align="start"
+          sideOffset={4}
+          // The dialog that asks before deleting has the focus by then.
+          onCloseAutoFocus={(e) => useStore.getState().deleting && e.preventDefault()}
+          className="z-50 w-[252px] rounded-md border border-border bg-bg-raised p-1.5 text-[12.5px] text-fg-muted shadow-lg shadow-black/20 outline-none"
+        >
           {naming ? (
             <NameForm
               key={naming}
@@ -84,11 +90,10 @@ export function WorkspaceMenu() {
               {s.workspaces.length > 1 && (
                 <DeleteItem
                   label="Delete this workspace"
+                  title={`Delete “${here.name}”?`}
                   warning={warning}
-                  onDelete={() => {
-                    setOpen(false);
-                    void s.deleteWorkspace(here.id);
-                  }}
+                  close={() => setOpen(false)}
+                  onDelete={() => void s.deleteWorkspace(here.id)}
                 />
               )}
             </>

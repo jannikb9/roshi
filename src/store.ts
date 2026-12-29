@@ -41,6 +41,13 @@ const LAST_WORKSPACE = "workspace";
 /** The ids of the workspaces that don't want to hear that Linear can be connected. An id is never used again. */
 const LINEAR_DISMISSED = "roshi-linear-dismissed";
 
+/** Something about to be deleted: what's asked, what goes with it, and what deletes it. */
+export interface Deletion {
+  title: string;
+  text: string;
+  onDelete: () => void;
+}
+
 interface State {
   workspaces: Workspace[];
   /** The one that's open. Everything below is what's in it. */
@@ -108,6 +115,8 @@ interface State {
   updateOpen: boolean;
   /** The action item that's open, or with `null` the first. The title of a `fresh` one is there to be typed over. */
   actionAt: { id: string; fresh?: boolean } | null;
+  /** What's asked about before something is deleted. */
+  deleting: Deletion | null;
   /** Whether a task is being dragged, and where it would go if it were dropped now. */
   dragging: boolean;
   dropAt: Place | null;
@@ -228,7 +237,7 @@ interface State {
   setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "updateOpen" | "paused" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "updateOpen" | "deleting" | "paused" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -519,6 +528,7 @@ export const useStore = create<State>((set, get) => {
   settingsOf: null,
   revisions: null,
   updateOpen: false,
+  deleting: null,
   dragging: false,
   dropAt: null,
   dropSlot: null,

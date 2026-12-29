@@ -51,7 +51,7 @@ export function IconButton({ label, shortcut, className, ...props }: ComponentPr
   );
 }
 
-export function Button({ variant = "ghost", className, ...props }: ComponentProps<"button"> & { variant?: "primary" | "ghost" | "outline" }) {
+export function Button({ variant = "ghost", className, ...props }: ComponentProps<"button"> & { variant?: "primary" | "ghost" | "outline" | "danger" }) {
   return (
     <button
       type="button"
@@ -60,6 +60,7 @@ export function Button({ variant = "ghost", className, ...props }: ComponentProp
         variant === "primary" && "bg-primary text-primary-fg shadow-sm shadow-black/20 hover:bg-primary-hover",
         variant === "ghost" && "text-fg-muted hover:bg-bg-hover hover:text-fg",
         variant === "outline" && "border border-border text-fg-muted hover:border-border-strong hover:bg-bg-hover hover:text-fg",
+        variant === "danger" && "bg-bad-soft text-del hover:bg-del-gutter",
         className,
       )}
       {...props}

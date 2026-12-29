@@ -23,6 +23,42 @@ export function Sheet({ open, onClose, keep, quiet, title, children, className }
   );
 }
 
+/** Asks before something is deleted. The first button has the keys, so Return doesn't delete. */
+export function ConfirmDelete({ title, text, busy, onCancel, onDelete }: { title: string; text: string; busy?: boolean; onCancel: () => void; onDelete: () => void }) {
+  return (
+    <Sheet open onClose={onCancel} title={title} className="w-[400px] max-w-[calc(100vw-32px)] break-words">
+      <p className="mt-1.5 text-[12.5px] leading-[19px] text-fg-muted">{text}</p>
+      <div className="mt-5 flex justify-end gap-2">
+        <Button disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button variant="danger" disabled={busy} onClick={onDelete}>
+          Delete
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Asks for the menus, which are closed by then. */
+export function DeleteDialog() {
+  const deleting = useStore((s) => s.deleting);
+  const set = useStore((s) => s.set);
+  if (!deleting) return null;
+  const close = () => set({ deleting: null });
+  return (
+    <ConfirmDelete
+      title={deleting.title}
+      text={deleting.text}
+      onCancel={close}
+      onDelete={() => {
+        close();
+        deleting.onDelete();
+      }}
+    />
+  );
+}
+
 /** Why the last change was undone, for a dialog that covers where the board says it. */
 export function SaveError() {
   const saveError = useStore((s) => s.saveError);

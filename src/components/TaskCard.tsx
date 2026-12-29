@@ -314,7 +314,13 @@ function TaskMenu({ task }: { task: Task }) {
                 <MenuLine />
               </>
             )}
-            <DeleteItem label="Delete routine" warning={hasRuns ? "This also deletes its run history. It can't be undone." : "This can't be undone."} onDelete={() => void remove(task.id)} />
+            <DeleteItem
+              label="Delete routine"
+              title={`Delete “${task.title}”?`}
+              warning={hasRuns ? "This also deletes its run history. It can't be undone." : "This can't be undone."}
+              close={close}
+              onDelete={() => void remove(task.id)}
+            />
           </>
         );
       }}

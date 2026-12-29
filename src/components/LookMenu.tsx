@@ -3,6 +3,7 @@ import { Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { colors, iconNames, icons, type Color, type IconName } from "../looks";
 import { cn } from "../lib/utils";
+import { useStore } from "../store";
 
 /** A menu on the board. It stays with what opened it while the board moves. */
 export function BoardMenu({ label, trigger, className, children }: { label: string; trigger: ReactNode; className?: string; children: (close: () => void) => ReactNode }) {
@@ -31,21 +32,22 @@ export function BoardMenu({ label, trigger, className, children }: { label: stri
 
 export const MenuLine = () => <div className="my-1.5 border-t border-border-subtle" />;
 
-/** Deletes at once if nothing is lost with it, else once it has said what is. */
-export function DeleteItem({ label, warning, onDelete }: { label: string; warning?: string; onDelete: () => void }) {
-  const [asking, setAsking] = useState(false);
+/** Deletes at once if nothing is lost with it, else once a dialog has said what is. `close` closes the menu it's in. */
+export function DeleteItem({ label, title, warning, close, onDelete }: { label: string; title: string; warning?: string; close?: () => void; onDelete: () => void }) {
+  const set = useStore((s) => s.set);
   return (
-    <>
-      {asking && <p className="px-1.5 pb-1.5 text-[12px] text-fg-subtle">{warning}</p>}
-      <button
-        type="button"
-        onClick={() => (warning && !asking ? setAsking(true) : onDelete())}
-        className={cn("flex h-7 w-full items-center gap-2 rounded px-1.5 text-left text-del", asking ? "bg-bad-soft" : "hover:bg-bg-hover")}
-      >
-        <Trash2 className="size-3.5" />
-        {asking ? "Delete anyway" : label}
-      </button>
-    </>
+    <button
+      type="button"
+      onClick={() => {
+        close?.();
+        if (warning) set({ deleting: { title, text: warning, onDelete } });
+        else onDelete();
+      }}
+      className="flex h-7 w-full items-center gap-2 rounded px-1.5 text-left text-del hover:bg-bg-hover"
+    >
+      <Trash2 className="size-3.5" />
+      {label}
+    </button>
   );
 }
 

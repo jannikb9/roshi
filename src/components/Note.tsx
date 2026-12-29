@@ -98,11 +98,11 @@ export const Note = memo(function Note({ note, push }: { note: NoteType; push: n
             trigger={<Ellipsis className="size-3.5" />}
             className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-md bg-bg-raised text-fg-subtle opacity-0 group-hover/note:opacity-100 hover:bg-bg-hover hover:text-fg focus-visible:opacity-100 data-[state=open]:opacity-100"
           >
-            {() => (
+            {(close) => (
               <>
                 <LookPicker color={note.color} onChange={(look) => void update(note.id, look)} />
                 <MenuLine />
-                <DeleteItem label="Delete note" warning="This can't be undone." onDelete={() => void remove(note.id)} />
+                <DeleteItem label="Delete note" title="Delete this note?" close={close} warning="This can't be undone." onDelete={() => void remove(note.id)} />
               </>
             )}
           </BoardMenu>

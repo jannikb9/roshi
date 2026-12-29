@@ -218,7 +218,7 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
       <LinearSection item={item} />
       <div className="flex items-end justify-between gap-2 border-t border-border-subtle py-2.5 pr-5 pl-3.5 text-[12.5px]">
         <div className="min-w-32">
-          <DeleteItem label="Delete" warning={item.ticket ? `${item.ticket.name} stays in Linear.` : "This can't be undone."} onDelete={() => void remove(item.id)} />
+          <DeleteItem label="Delete" title={`Delete “${item.title}”?`} warning={item.ticket ? `${item.ticket.name} stays in Linear.` : "This can't be undone."} onDelete={() => void remove(item.id)} />
         </div>
         <Button variant="outline" onClick={() => void setDone(item.id, !item.doneAt)}>
           {item.doneAt ? <Circle className="size-3.5" /> : <CircleCheck className="size-3.5 text-add" />}

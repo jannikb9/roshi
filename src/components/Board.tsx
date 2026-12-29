@@ -407,12 +407,14 @@ function SpaceLabel({ space, focused, groups, tasks, children }: { space: Space;
         trigger={<SpaceDot color={space.color} className="size-2.5" />}
         className="grid size-5 shrink-0 place-items-center rounded-md bg-look-soft hover:ring-1 hover:ring-look"
       >
-        {() => (
+        {(close) => (
           <>
             <LookPicker color={space.color} onChange={(look) => void update(space.id, look)} />
             <MenuLine />
             <DeleteItem
               label="Delete topic"
+              title={`Delete “${space.name}”?`}
+              close={close}
               warning={inIt && `This also deletes its ${inIt}. It can't be undone.`}
               onDelete={() => void remove(space.id)}
             />
@@ -600,11 +602,17 @@ function Lane({ area }: { area: Area }) {
       {slotBefore && <div className={cn(slotLine, "-left-[11px]")} />}
       <div data-look={area.color} className="flex h-5 items-center gap-1.5">
         <BoardMenu label={`Icon and color of ${area.name}`} trigger={<GroupIcon group={area} className="size-3" />} className="grid size-5 shrink-0 place-items-center rounded-md bg-look-soft hover:ring-1 hover:ring-look">
-          {() => (
+          {(close) => (
             <>
               <LookPicker color={area.color} icon={area.icon} onChange={(look) => void update(area.id, look)} />
               <MenuLine />
-              <DeleteItem label="Delete group" warning={mine.length > 0 ? "Its routines stay in the topic, in no group." : undefined} onDelete={() => void remove(area.id)} />
+              <DeleteItem
+                label="Delete group"
+                title={`Delete “${area.name}”?`}
+                warning={mine.length > 0 ? "Its routines stay in the topic, in no group." : undefined}
+                close={close}
+                onDelete={() => void remove(area.id)}
+              />
             </>
           )}
         </BoardMenu>
