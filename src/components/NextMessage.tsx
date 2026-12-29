@@ -14,9 +14,7 @@ export function NextMessage({ task, className }: { task: Task; className?: strin
   const box = "max-h-40 w-full overflow-y-auto rounded-lg border bg-bg px-3 py-2 text-left";
   return (
     <section aria-label="Message for the next run" className={className}>
-      <h3 className="mb-1.5 text-[12px] text-fg-subtle">
-        <span className="font-semibold text-fg-muted">Message for the next run.</span> Only that run gets it.
-      </h3>
+      <h3 className="mb-1.5 text-[12px] font-semibold text-fg-muted">Message for the next run</h3>
       {writing ? (
         <div className={cn(box, "border-accent")}>
           <Editable label="Message for the next run" value={task.message} multiline placeholder="Add a message" focus onSave={(message) => void save(task.id, message)} onDone={() => setWriting(false)} className={text} />
