@@ -15,6 +15,7 @@ installed version when it offers an update, and the release's page on GitHub sho
 - **Add a task from the command line**: `roshi tasks add "Buy rice"`, with a description and a priority if you like. Agents can use it too.
 - **`--json` says what the app says**: `roshi routine next` and `roshi routine start` now give a `topic` instead of a `problemSpace`, and the routine's `instructions` and `details` instead of its `prompt` and `notes`. The copy of the routine under `task` is gone. If a script of yours reads them, change it there.
 - **Writing stays still**: a message, a description or a note no longer jumps up and down with each key.
+- **Topics in the run history**: each run shows its routine's topic and group, so that routines with the same name can be told apart.
 
 ## 0.2.0 — 2026-12-29
 

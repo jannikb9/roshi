@@ -9,6 +9,7 @@ import { Markdown } from "./Markdown";
 import { NextMessage } from "./NextMessage";
 import { byPriority, PriorityTag } from "./Priority";
 import { Button, IconButton } from "./ui";
+import { TaskPlace } from "./ViewHeader";
 
 /** Every time an agent did a task, the latest first, and what came out of it: of all tasks, or of one. */
 export function RunHistory() {
@@ -94,6 +95,10 @@ function RunRow({ run, task, selected, onClick }: { run: Run; task: Task; select
       <RunIcon run={run} className="mt-0.5 size-3.5" />
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 text-[13px] leading-[18px] text-fg-muted">{task.title}</span>
+        {/* Routines of different topics can have the same title. */}
+        <span className="mt-0.5 flex">
+          <TaskPlace task={task} />
+        </span>
         <span className="mt-1 flex gap-2 text-[11.5px] text-fg-subtle">
           <span className="min-w-0 truncate">{run.model}</span>
           <span className="tabular ml-auto flex shrink-0 items-center gap-1.5">
