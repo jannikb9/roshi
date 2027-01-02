@@ -132,7 +132,8 @@ No, on macOS only.
 | `roshi routine done <run> --result <file>` | Hands in the report, a Markdown file |
 | `roshi routine done <run> --nothing-new` | Hands in a run that found nothing worth your time |
 | `roshi routine update <run> --result <file>` | Changes a report that was handed in, such as after you asked about it |
-| `roshi todo done <task>` | Marks one of your tasks as done, once you confirmed it |
+| `roshi tasks add <title>` | Adds a task to yours, with `--description` and `--priority` if you like |
+| `roshi tasks done <task>` | Marks one of your tasks as done, once you confirmed it |
 | `roshi agent connected --pace <how often>` | Tells Roshi that an agent is scheduled |
 
 `roshi help` has the options for HTML pages, suggested tasks, memory and workspaces.

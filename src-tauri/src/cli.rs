@@ -1,10 +1,10 @@
 //! `roshi routine next`, `roshi routine start`, `roshi routine done` and `roshi routine update`: how agents get routines, hand in
-//! what came out and change it later, and `roshi agent connected`: how one says that it does so on a schedule. `roshi todo done` marks one of the
-//! user's tasks as done. It's the
+//! what came out and change it later, and `roshi agent connected`: how one says that it does so on a schedule. `roshi tasks add` and
+//! `roshi tasks done` add one of the user's tasks and mark one as done. It's the
 //! app's own program, run with words after it, and it works on the same data whether the app is open
 //! or not.
 
-use crate::board::{now_ms, sql, Artifact, NewSuggestion, Result, Run, Store, Task};
+use crate::board::{now_ms, required, sql, Artifact, NewSuggestion, Result, Run, Store, Task};
 use crate::due::Next;
 use crate::workspace::{parse_run, run_name, FIRST};
 use rusqlite::OptionalExtension;
@@ -50,7 +50,11 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
       or is added. Suggested tasks replace those there were, but the ones the user already added stay. The
       memory can be changed until a later run replaces it.
 
-  roshi todo done <task> [--workspace <number>]
+  roshi tasks add <title> [--description <text>] [--priority <priority>] [--workspace <number>]
+      Adds a task to the user's own, and prints its number. Put the title in quotes. The description is
+      Markdown, as text or with - from standard input. The priority is urgent, high, medium, low or none.
+
+  roshi tasks done <task> [--workspace <number>]
       Marks one of the user's own tasks as done, by its number. Ask the user first whether it is.
 
   roshi agent connected --pace <how often> [--workspace <number>]
@@ -60,24 +64,25 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
 /// What the app does with these words: `None` when they're not a command, and it should open.
 pub fn run(args: &[String]) -> Option<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    // Routines were called tasks once: agents scheduled back then still say `roshi task`. So the user's tasks are `roshi todo`.
+    // `roshi task` is an easy slip for `roshi tasks`, so it's the same.
     let done = match words.as_slice() {
         // Asking for help after a command, as with most tools, shows it instead of running the command.
-        ["help" | "--help" | "-h"] | ["routine" | "task" | "todo" | "agent", "help"] => {
+        ["help" | "--help" | "-h"] | ["routine" | "tasks" | "task" | "agent", "help"] => {
             println!("{USAGE}");
             return Some(0);
         }
-        ["routine" | "task" | "todo" | "agent", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
+        ["routine" | "tasks" | "task" | "agent", rest @ ..] if rest.iter().any(|word| matches!(*word, "--help" | "-h")) => {
             println!("{USAGE}");
             return Some(0);
         }
-        ["routine" | "task", "next", rest @ ..] => next(rest),
-        ["routine" | "task", "start", rest @ ..] => start(rest),
-        ["routine" | "task", "done", rest @ ..] => finish(rest),
-        ["routine" | "task", "update", rest @ ..] => update(rest),
-        ["todo", "done", rest @ ..] => todo_done(rest),
+        ["routine", "next", rest @ ..] => next(rest),
+        ["routine", "start", rest @ ..] => start(rest),
+        ["routine", "done", rest @ ..] => finish(rest),
+        ["routine", "update", rest @ ..] => update(rest),
+        ["tasks" | "task", "add", rest @ ..] => add_task(rest),
+        ["tasks" | "task", "done", rest @ ..] => task_done(rest),
         ["agent", "connected", rest @ ..] => connected(rest),
-        ["routine" | "task" | "todo" | "agent", ..] => {
+        ["routine" | "tasks" | "task" | "agent", ..] => {
             eprintln!("{USAGE}");
             return Some(2);
         }
@@ -218,16 +223,15 @@ fn hand_out(store: &Store, workspace: i64, task: &Task, run: &Run, json: bool) -
     let (space, description, group) = whereabouts(store, task)?;
     let memory = store.memory(task.id)?;
     if json {
-        let routine = json!({ "id": task.id, "title": task.title, "prompt": task.agent_prompt, "notes": task.notes, "noSuggestions": task.no_suggestions });
+        // Named as in the app.
+        let routine = json!({ "id": task.id, "title": task.title, "instructions": task.agent_prompt, "details": task.notes, "noSuggestions": task.no_suggestions });
         let brief = json!({
             // A number where it always was one.
             "run": if workspace == FIRST { json!(run.id) } else { json!(run_name(workspace, run.id)) },
             "routine": routine,
-            // As routines were called before.
-            "task": routine,
-            "problemSpace": { "name": space, "description": description },
+            "topic": { "name": space, "description": description },
             "group": group,
-            // For this run alone, unlike the prompt and the notes.
+            // For this run alone, unlike the instructions and the details.
             "message": Some(&run.message).filter(|m| !m.is_empty()),
             "memory": memory,
         });
@@ -376,13 +380,32 @@ fn update(words: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn todo_done(words: &[&str]) -> Result<()> {
+fn add_task(words: &[&str]) -> Result<()> {
+    let options = options(words, &[])?;
+    options.only(&["--description", "--priority", "--workspace"])?;
+    let title = match options.rest.as_slice() {
+        [title] => required(title, "The title")?,
+        [] => return Err("Say what the task is: roshi tasks add <title>".into()),
+        _ => return Err("roshi tasks add takes one title. Put it in quotes, as in roshi tasks add \"Buy rice\".".into()),
+    };
+    let priority = options.one("--priority")?.map_or(Ok(0), priority_named)?;
+    let workspace = options.workspace()?;
+    let description = match options.one("--description")? {
+        Some("-") => read("-")?,
+        text => text.unwrap_or_default().to_string(),
+    };
+    let item = Store::open(workspace)?.save_action_item(None, &title, &description, priority)?;
+    println!("“{}” is added as task {}.", item.title, item.id);
+    Ok(())
+}
+
+fn task_done(words: &[&str]) -> Result<()> {
     let options = options(words, &[])?;
     options.only(&["--workspace"])?;
     let id = match options.rest.as_slice() {
         [id] => id.parse::<i64>().map_err(|_| format!("{id} isn't a task's number"))?,
-        [] => return Err("Say which task is done: roshi todo done <task>".into()),
-        [_, word, ..] => return Err(format!("roshi todo done takes no {word}. See roshi help.")),
+        [] => return Err("Say which task is done: roshi tasks done <task>".into()),
+        [_, word, ..] => return Err(format!("roshi tasks done takes no {word}. See roshi help.")),
     };
     println!("{}", mark_done(&Store::open(options.workspace()?)?, id)?);
     Ok(())
@@ -410,6 +433,18 @@ fn connected(words: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// A priority as Linear numbers it, by its name.
+fn priority_named(name: &str) -> Result<i64> {
+    match name.to_lowercase().as_str() {
+        "none" | "no priority" => Ok(0),
+        "urgent" => Ok(1),
+        "high" => Ok(2),
+        "medium" => Ok(3),
+        "low" => Ok(4),
+        _ => Err(format!("“{name}” isn't a priority: say urgent, high, medium, low or none")),
+    }
+}
+
 /// Suggested action items as an agent writes them, with a priority by name or as Linear numbers it.
 fn suggestions(text: &str) -> Result<Vec<NewSuggestion>> {
     let list: Vec<Value> = serde_json::from_str(text).map_err(|e| format!("This isn't a JSON list: {e}"))?;
@@ -419,14 +454,7 @@ fn suggestions(text: &str) -> Result<Vec<NewSuggestion>> {
             let priority = match item.get("priority") {
                 None | Some(Value::Null) => 0,
                 Some(Value::Number(n)) => n.as_i64().ok_or_else(|| format!("{n} isn't a priority"))?,
-                Some(Value::String(name)) => match name.to_lowercase().as_str() {
-                    "none" | "no priority" => 0,
-                    "urgent" => 1,
-                    "high" => 2,
-                    "medium" => 3,
-                    "low" => 4,
-                    _ => return Err(format!("“{name}” isn't a priority: say urgent, high, medium, low or none")),
-                },
+                Some(Value::String(name)) => priority_named(name)?,
                 Some(other) => return Err(format!("{other} isn't a priority")),
             };
             let title = text("title").ok_or("Each task needs a title")?;
@@ -524,8 +552,6 @@ mod tests {
         assert_eq!(run(&args(&[])), None);
         assert_eq!(run(&args(&["-psn_0_12345"])), None);
         assert_eq!(run(&args(&["help"])), Some(0));
-        assert_eq!(run(&args(&["task", "next", "--help"])), Some(0));
-        assert_eq!(run(&args(&["task", "done", "12", "-h"])), Some(0));
         assert_eq!(run(&args(&["task", "help"])), Some(0));
         assert_eq!(run(&args(&["routine", "next", "--help"])), Some(0));
         assert_eq!(run(&args(&["routine", "later"])), Some(2));
@@ -535,13 +561,18 @@ mod tests {
         assert_eq!(run(&args(&["routine", "update"])), Some(1));
         assert_eq!(run(&args(&["routine", "update", "12"])), Some(1));
         assert_eq!(run(&args(&["routine", "update", "12", "--help"])), Some(0));
-        assert_eq!(run(&args(&["task", "later"])), Some(2));
-        assert_eq!(run(&args(&["todo", "done", "--help"])), Some(0));
-        assert_eq!(run(&args(&["todo", "later"])), Some(2));
-        assert_eq!(run(&args(&["todo", "done"])), Some(1));
-        assert_eq!(run(&args(&["todo", "done", "x"])), Some(1));
-        assert_eq!(run(&args(&["task", "next"])), Some(1));
-        assert_eq!(run(&args(&["task", "start", "12"])), Some(1));
-        assert_eq!(run(&args(&["task", "done", "12"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "add", "--help"])), Some(0));
+        assert_eq!(run(&args(&["tasks", "add"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "add", " "])), Some(1));
+        assert_eq!(run(&args(&["tasks", "add", "Buy", "rice"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "add", "Buy rice", "--priority", "soon"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "add", "Buy rice", "--due", "today"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "done", "--help"])), Some(0));
+        assert_eq!(run(&args(&["tasks", "later"])), Some(2));
+        assert_eq!(run(&args(&["tasks", "done"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "done", "x"])), Some(1));
+        assert_eq!(run(&args(&["task", "add"])), Some(1));
+        // Only routines are handed out.
+        assert_eq!(run(&args(&["task", "next"])), Some(2));
     }
 }

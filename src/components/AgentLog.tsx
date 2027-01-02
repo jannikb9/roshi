@@ -18,8 +18,8 @@ const commands: [string, string][] = [
 
 /**
  * Everything that passed between Roshi and the agents in the sample, newest last, beside the
- * commands agents use. Roshi starts no agent: they ask for the next task. Only `roshi task next`
- * and `roshi task done` exist so far; the others are ideas.
+ * commands agents use. Roshi starts no agent: they ask for the next task. Only `roshi routine next`
+ * and `roshi routine done` exist so far; the others are ideas.
  */
 export function AgentLog() {
   const log = useStore((s) => s.log);

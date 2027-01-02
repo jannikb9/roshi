@@ -12,6 +12,8 @@ installed version when it offers an update, and the release's page on GitHub sho
 - **Deleting asks in a dialog**: it names what you're about to delete and says what goes with it, everywhere in the app.
 - **No more leftovers**: a routine with long details no longer leaves part of its card on the board after you've edited it.
 - **Reports can be updated**: ask the agent about its report, and it can put the answer in with `roshi routine update`. Tasks you already added stay.
+- **Add a task from the command line**: `roshi tasks add "Buy rice"`, with a description and a priority if you like. Agents can use it too.
+- **`--json` says what the app says**: `roshi routine next` and `roshi routine start` now give a `topic` instead of a `problemSpace`, and the routine's `instructions` and `details` instead of its `prompt` and `notes`. The copy of the routine under `task` is gone. If a script of yours reads them, change it there.
 
 ## 0.2.0 — 2026-12-29
 
