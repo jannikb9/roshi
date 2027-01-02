@@ -11,6 +11,7 @@ installed version when it offers an update, and the release's page on GitHub sho
 - **One description per routine**: what a routine is about and what the agent should do are written in one place, on its card or in the queue. Instructions you already wrote are now at the end of the description.
 - **No Linear, no reminder**: dismiss the line below a task that offers to connect Linear, for each workspace. Settings still has it.
 - **A quieter card**: editing a routine on the board no longer offers a message for the next run below its description. It's in the routine's menu.
+- **A routine's place in the queue**: its card on the board shows it as a stack, with a layer for each place. Point at it to see the number.
 - **A switch to enable a routine**: it's at the top of the routine's menu on the board, where Disable was further down.
 - **Deleting asks in a dialog**: it names what you're about to delete and says what goes with it, everywhere in the app.
 - **No more leftovers**: a routine with a long description no longer leaves part of its card on the board after you've edited it.

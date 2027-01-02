@@ -1,4 +1,4 @@
-import { CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
+import { CalendarClock, CircleDashed, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { scheduleText } from "../lib/schedule";
 import { cn, runState } from "../lib/utils";
@@ -7,8 +7,9 @@ import type { Task } from "../types";
 import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, MenuLine } from "./LookMenu";
 import { Markdown } from "./Markdown";
+import { QueueIcon } from "./QueueIcon";
 import { RunIcon, stateLabel } from "./RunHistory";
-import { GroupIcon, Switch } from "./ui";
+import { GroupIcon, Switch, Tooltip } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
 
 /** What an empty description says. Agents go by it, so it's for how they do the task too. */
@@ -105,8 +106,8 @@ function TaskText({ task }: { task: Task }) {
   const expiry = useStore((s) => s.settings.runExpiryMinutes);
   // The one it's waiting on: in progress, or to review.
   const open = runs.find((r) => ["running", "review"].includes(runState(r, expiry)));
-  const due = useStore((s) => (s.due && !("error" in s.due) ? s.due : null));
-  const place = due ? due.tasks.findIndex((t) => t.taskId === task.id) : -1;
+  /** From 1, or 0 if it isn't in the queue. */
+  const place = useStore((s) => (s.due && !("error" in s.due) ? s.due.tasks.findIndex((t) => t.taskId === task.id) + 1 : 0));
   const actionItems = useStore((s) => s.actionItems);
   const todo = actionItems.filter((item) => !item.doneAt && runs.some((r) => r.suggestions.some((one) => one.id === item.suggestionId)));
   return (
@@ -131,11 +132,12 @@ function TaskText({ task }: { task: Task }) {
               <RunIcon run={open} /> {stateLabel[runState(open, expiry)]}
             </span>
           ) : (
-            due &&
-            place >= due.slots && (
-              <span data-due className={cn(marker, "text-fg-subtle")}>
-                <Clock className="size-3.5" /> Number {place + 1} in line
-              </span>
+            place > 0 && (
+              <Tooltip label={`Number ${place} in the queue`}>
+                <span data-due role="img" aria-label={`Number ${place} in the queue`} className={cn(marker, "min-h-4 text-fg-subtle")}>
+                  <QueueIcon place={place} />
+                </span>
+              </Tooltip>
             )
           )}
           {task.disabled && (
