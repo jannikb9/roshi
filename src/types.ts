@@ -64,10 +64,8 @@ export interface Task {
   /** The group it's in, if any. */
   areaId: string | null;
   title: string;
-  /** Details for whoever does it. */
+  /** Its description: what it's about and how an agent does it, in Markdown. */
   notes?: string;
-  /** How an agent does it. The board only says whether there is one: it's read and written in its own dialog. */
-  agentPrompt?: string;
   /** What you want to tell its next run, in Markdown, and only that one: it moves there when the run starts. Often empty. */
   message: string;
   /** When it's due, or `null` while it's in the queue instead. */

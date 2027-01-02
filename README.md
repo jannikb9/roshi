@@ -33,7 +33,7 @@ One scheduled prompt is fine. With ten, you get ten schedules, reports scattered
 
 - **One schedule, many routines.** The agent asks Roshi what's next. Smart order prefers routines that led to tasks lately and those that have waited long. You can also order them yourself, or give one its own days and times.
 - **Each run knows where the last one stopped.** An agent leaves a short memory for the routine's next run, such as which recordings it already watched.
-- **You can steer the next run.** Leave a message on a routine or while you review its report. Only the next run gets it, and the instructions stay as they are.
+- **You can steer the next run.** Leave a message on a routine or while you review its report. Only the next run gets it, and the routine's description stays as it is.
 - **It stops when you're behind.** Once five runs are open, the queue waits until you review one. You can change that number. Routines with their own times still run.
 - **Reports become work.** Each can suggest tasks with a priority. Keep one with a click, and turn it into a Linear ticket if you use Linear. **Delegate** copies a prompt that has an agent do it. The agent marks it as in progress, and asks you before it marks it as done.
 
@@ -50,7 +50,7 @@ The app isn't notarized by Apple. The installer avoids the warning that macOS sh
 ## Your first routine
 
 1. **Create a topic** (<kbd>S</kbd>), such as “Codebase”, and say in a line what you want to know about it. Agents read that too.
-2. **Add a routine** (<kbd>R</kbd>) and click the robot on its card to write the instructions. Here's one to start with:
+2. **Add a routine** (<kbd>R</kbd>) and write in its description what the agent should do. Here's one to start with:
 
    ```text
    Look through the last 50 CI runs of <owner>/<repo> for a test that failed and then passed

@@ -56,13 +56,13 @@ const routines: [id: string, areaId: string, title: string][] = [
   ["t14", "search-product", "Search for 9 products by what they look like"],
 ];
 
-// Two have no agent prompt, and two have a schedule.
+// Two have no description, and two have a schedule.
 export const tasks: Task[] = routines.map(([id, areaId, title]) => ({
   id,
   areaId,
   title,
   spaceId: areas.find((a) => a.id === areaId)!.spaceId,
-  agentPrompt: ["t13", "t14"].includes(id) ? "" : `Sample prompt: ${title.toLowerCase()}.`,
+  notes: ["t13", "t14"].includes(id) ? "" : `Sample description: ${title.toLowerCase()}.`,
   message: id === "t11" ? "Only orders with **two or more items** this time." : "",
   schedule: id === "t9" ? { days: [7], times: ["09:00"] } : id === "t3" ? { days: [1, 2, 3, 4, 5, 6, 7], times: ["08:00", "18:00"] } : null,
   disabled: false,
@@ -328,7 +328,7 @@ const closed: Record<string, Closed> = {
     board: {
       ...empty().board,
       spaces: [{ id: "start", name: "First start", question: "What do people do in their first minute?", color: "green", x: null, y: null }],
-      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "", agentPrompt: "Look at them one by one, and write down what you see.", message: "", schedule: null, disabled: false, noSuggestions: false })),
+      tasks: ["Watch ten first starts", "Compare the reviews of the last two versions"].map((title, i) => ({ id: `m${i + 1}`, spaceId: "start", areaId: null, title, notes: "Look at them one by one, and write down what you see.", message: "", schedule: null, disabled: false, noSuggestions: false })),
       runs: [{ id: "mr1", taskId: "m1", model: "claude-sonnet-5-6", message: "", result: "Sample result. Seven of ten people allowed notifications before they saw what the app does.", startedAt: start - 3 * HOUR, completedAt: start - 2 * HOUR, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }],
       settings: { runLimit: 2, runExpiryMinutes: 240, agent: { pace: "once a day", connectedAt: start - DAY } },
     },

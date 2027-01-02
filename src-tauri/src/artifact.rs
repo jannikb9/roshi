@@ -53,7 +53,7 @@ mod tests {
         let db = dir.join("roshi.db");
         let store = Store::open_at(&db).unwrap();
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
+        let task = store.save_task(None, space, None, "Count", "").unwrap().id;
         let run = store.start_run(task, "claude-opus-5-5").unwrap().id;
         store.complete_run(run, "Done", &[Artifact { name: "Für dich.html".into(), content: "<h1>Hi</h1>".into() }], &[], None).unwrap();
 

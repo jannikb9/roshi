@@ -80,9 +80,8 @@ pub struct Task {
     pub space_id: i64,
     pub group_id: Option<i64>,
     pub title: String,
+    /// What it's about and how an agent does it, in Markdown, or nothing.
     pub notes: String,
-    /// How an agent does it, or nothing.
-    pub agent_prompt: String,
     /// What you want to tell its next run, and only that one: see `begin_run`. Often nothing.
     pub message: String,
     /// When it's due, or nothing while it's in the queue instead.
@@ -226,7 +225,6 @@ pub(crate) fn task_from_row(row: &Row) -> rusqlite::Result<Task> {
         group_id: row.get("group_id")?,
         title: row.get("title")?,
         notes: row.get("notes")?,
-        agent_prompt: row.get("agent_prompt")?,
         message: row.get("message")?,
         schedule: schedule_from_row(row)?,
         disabled: row.get("disabled")?,
@@ -321,7 +319,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 17] = [
+const UPGRADES: [&str; 18] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -372,6 +370,9 @@ const UPGRADES: [&str; 17] = [
     "ALTER TABLE tasks ADD COLUMN no_suggestions INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE notes ADD COLUMN width INTEGER NOT NULL DEFAULT 220;",
     "ALTER TABLE action_items ADD COLUMN started_at INTEGER;",
+    // What an agent does is part of the description now. See `with_prompt` for boards that were saved before.
+    "UPDATE tasks SET notes = CASE WHEN notes = '' THEN agent_prompt ELSE notes || char(10) || char(10) || agent_prompt END WHERE agent_prompt <> '';
+    ALTER TABLE tasks DROP COLUMN agent_prompt;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -708,8 +709,8 @@ impl Store {
     }
 
     /// Creates a task, or changes or moves the one with `id`.
-    pub fn save_task(&self, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: &str, notes: &str, agent_prompt: &str) -> Result<Task> {
-        let (title, notes, agent_prompt) = (required(title, "The routine")?, notes.trim(), agent_prompt.trim());
+    pub fn save_task(&self, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: &str, notes: &str) -> Result<Task> {
+        let (title, notes) = (required(title, "The routine")?, notes.trim());
         if let Some(group) = group_id {
             let of: Option<i64> =
                 sql(self.conn.query_row("SELECT space_id FROM task_groups WHERE id = ?1", [group], |r| r.get(0)).optional())?;
@@ -719,13 +720,13 @@ impl Store {
         }
         let saved = match id {
             Some(id) => self.conn.query_row(
-                "UPDATE tasks SET space_id = ?2, group_id = ?3, title = ?4, notes = ?5, agent_prompt = ?6 WHERE id = ?1 RETURNING *",
-                params![id, space_id, group_id, title, notes, agent_prompt],
+                "UPDATE tasks SET space_id = ?2, group_id = ?3, title = ?4, notes = ?5 WHERE id = ?1 RETURNING *",
+                params![id, space_id, group_id, title, notes],
                 task_from_row,
             ),
             None => self.conn.query_row(
-                &format!("INSERT INTO tasks (space_id, group_id, title, notes, agent_prompt, created_at, due_position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, {LAST}) RETURNING *"),
-                params![space_id, group_id, title, notes, agent_prompt, now_ms()],
+                &format!("INSERT INTO tasks (space_id, group_id, title, notes, created_at, due_position) VALUES (?1, ?2, ?3, ?4, ?5, {LAST}) RETURNING *"),
+                params![space_id, group_id, title, notes, now_ms()],
                 task_from_row,
             ),
         };
@@ -1073,8 +1074,8 @@ pub async fn delete_group(workspace: i64, id: i64) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn save_task(workspace: i64, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: String, notes: String, agent_prompt: String) -> Result<Task> {
-    with_store(workspace, move |s| s.save_task(id, space_id, group_id, &title, &notes, &agent_prompt)).await
+pub async fn save_task(workspace: i64, id: Option<i64>, space_id: i64, group_id: Option<i64>, title: String, notes: String) -> Result<Task> {
+    with_store(workspace, move |s| s.save_task(id, space_id, group_id, &title, &notes)).await
 }
 
 #[tauri::command]
@@ -1166,10 +1167,10 @@ mod tests {
         let space = store.save_space(None, " Checkout ", "Why do people leave?", "gray").unwrap();
         assert_eq!(space.name, "Checkout");
         let group = store.save_group(None, space.id, "Sessions", "layers", "gray").unwrap();
-        let task = store.save_task(None, space.id, None, "Watch 20 sessions", "", "").unwrap();
+        let task = store.save_task(None, space.id, None, "Watch 20 sessions", "").unwrap();
         // Written down first, grouped later.
         assert_eq!(task.group_id, None);
-        store.save_task(Some(task.id), space.id, Some(group.id), "Watch 30 sessions", "First orders only", " Open the recordings\n\nThen count. ").unwrap();
+        store.save_task(Some(task.id), space.id, Some(group.id), "Watch 30 sessions", " First orders only\n\nThen count. ").unwrap();
         store.save_space(Some(space.id), "Payment", "", "pink").unwrap();
         store.save_group(Some(group.id), space.id, "Recordings", "video", "blue").unwrap();
         drop(store);
@@ -1178,8 +1179,7 @@ mod tests {
         assert_eq!((board.spaces[0].name.as_str(), board.groups[0].name.as_str()), ("Payment", "Recordings"));
         assert_eq!((board.spaces[0].color.as_str(), board.groups[0].icon.as_str(), board.groups[0].color.as_str()), ("pink", "video", "blue"));
         let saved = &board.tasks[0];
-        assert_eq!((saved.group_id, saved.title.as_str(), saved.notes.as_str()), (Some(group.id), "Watch 30 sessions", "First orders only"));
-        assert_eq!(saved.agent_prompt, "Open the recordings\n\nThen count.");
+        assert_eq!((saved.group_id, saved.title.as_str(), saved.notes.as_str()), (Some(group.id), "Watch 30 sessions", "First orders only\n\nThen count."));
         assert_eq!(board.tasks.len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1210,10 +1210,10 @@ mod tests {
         assert!(store.save_space(None, "  ", "", "gray").is_err());
         let (a, b) = (store.save_space(None, "A", "", "gray").unwrap(), store.save_space(None, "B", "", "gray").unwrap());
         let group = store.save_group(None, b.id, "In B", "layers", "gray").unwrap();
-        assert!(store.save_task(None, a.id, Some(group.id), "x", "", "").is_err());
-        assert!(store.save_task(None, a.id, None, " ", "", "").is_err());
+        assert!(store.save_task(None, a.id, Some(group.id), "x", "").is_err());
+        assert!(store.save_task(None, a.id, None, " ", "").is_err());
         assert!(store.save_group(None, 999, "Nowhere", "layers", "gray").is_err());
-        assert!(store.save_task(Some(999), a.id, None, "Gone", "", "").is_err());
+        assert!(store.save_task(Some(999), a.id, None, "Gone", "").is_err());
         assert!(store.board().unwrap().tasks.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1245,7 +1245,7 @@ mod tests {
         let board = Store::open_at(&path).unwrap().board().unwrap();
         assert_eq!(board.spaces, [Space { id: 1, name: "Activation".into(), question: "Why?".into(), color: "gray".into(), x: None, y: None }]);
         assert_eq!(board.groups, [Group { id: 1, space_id: 1, name: "Sessions".into(), icon: "layers".into(), color: "gray".into() }]);
-        assert_eq!((board.tasks.len(), board.tasks[0].group_id, board.tasks[0].notes.as_str(), board.tasks[0].agent_prompt.as_str()), (1, Some(1), "Ten", ""));
+        assert_eq!((board.tasks.len(), board.tasks[0].group_id, board.tasks[0].notes.as_str()), (1, Some(1), "Ten"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1278,7 +1278,7 @@ mod tests {
         let (a, b) = (store.save_space(None, "A", "", "gray").unwrap().id, store.save_space(None, "B", "", "gray").unwrap().id);
         let group = |space, name| store.save_group(None, space, name, "layers", "gray").unwrap().id;
         let (one, two, three, other) = (group(a, "1"), group(a, "2"), group(a, "3"), group(b, "4"));
-        let task = store.save_task(None, a, Some(three), "In 3", "", "").unwrap().id;
+        let task = store.save_task(None, a, Some(three), "In 3", "").unwrap().id;
         let order = |space| store.board().unwrap().groups.iter().filter(|g| g.space_id == space).map(|g| g.id).collect::<Vec<_>>();
 
         store.move_group(three, a, Some(one)).unwrap();
@@ -1309,10 +1309,27 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE tasks DROP COLUMN message; ALTER TABLE tasks DROP COLUMN no_suggestions; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE runs DROP COLUMN message; ALTER TABLE action_items DROP COLUMN labels; ALTER TABLE action_items DROP COLUMN started_at; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE tasks DROP COLUMN message; ALTER TABLE tasks DROP COLUMN no_suggestions; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE runs DROP COLUMN message; ALTER TABLE action_items DROP COLUMN labels; ALTER TABLE action_items DROP COLUMN started_at; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn instructions_become_part_of_the_description() {
+        let (dir, store) = fixture("instructions");
+        let space = store.save_space(None, "A", "", "gray").unwrap().id;
+        for (title, notes) in [("Both", "Why"), ("Instructions", ""), ("Description", "Why"), ("Neither", "")] {
+            store.save_task(None, space, None, title, notes).unwrap();
+        }
+        // As the version before left it.
+        store.conn.execute_batch("ALTER TABLE tasks ADD COLUMN agent_prompt TEXT NOT NULL DEFAULT ''; UPDATE tasks SET agent_prompt = 'How' WHERE title IN ('Both', 'Instructions'); PRAGMA user_version = 17;").unwrap();
+        drop(store);
+        for _ in 0..2 {
+            let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
+            assert_eq!(board.tasks.iter().map(|t| t.notes.as_str()).collect::<Vec<_>>(), ["Why\n\nHow", "How", "Why", ""]);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1322,8 +1339,8 @@ mod tests {
         let space = store.save_space(None, "A", "", "gray").unwrap();
         let other = store.save_space(None, "B", "", "gray").unwrap();
         let group = store.save_group(None, space.id, "G", "layers", "gray").unwrap();
-        store.save_task(None, space.id, Some(group.id), "One", "", "").unwrap();
-        let kept = store.save_task(None, other.id, None, "Two", "", "").unwrap();
+        store.save_task(None, space.id, Some(group.id), "One", "").unwrap();
+        let kept = store.save_task(None, other.id, None, "Two", "").unwrap();
         store.delete_group(group.id).unwrap();
         let board = store.board().unwrap();
         assert!(board.groups.is_empty());
@@ -1337,7 +1354,7 @@ mod tests {
     fn a_run_is_in_progress_until_it_has_a_result() {
         let (dir, store) = fixture("runs");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
+        let task = store.save_task(None, space, None, "Count", "").unwrap().id;
         let html = |name: &str| Artifact { name: name.into(), content: format!("<h1>{name}</h1>") };
 
         let first = store.start_run(task, "claude-opus-5-5").unwrap();
@@ -1372,7 +1389,7 @@ mod tests {
     fn a_run_leaves_a_memory_for_the_next() {
         let (dir, store) = fixture("memory");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title| store.save_task(None, space, None, title, "", "").unwrap().id;
+        let task = |title| store.save_task(None, space, None, title, "").unwrap().id;
         let (watch, other) = (task("Watch"), task("Other"));
         let start = || store.start_run(watch, "m").unwrap().id;
         let left = || store.memory(watch).unwrap();
@@ -1405,7 +1422,7 @@ mod tests {
     fn a_report_can_be_updated() {
         let (dir, store) = fixture("update");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
+        let task = store.save_task(None, space, None, "Count", "").unwrap().id;
         let html = |name: &str, content: &str| Artifact { name: name.into(), content: content.into() };
         let new = |title: &str, description: &str, priority| NewSuggestion { title: title.into(), description: description.into(), priority };
         let titles = |run: &Run| run.suggestions.iter().map(|s| s.title.clone()).collect::<Vec<_>>();
@@ -1452,12 +1469,12 @@ mod tests {
     fn a_routine_can_do_without_suggestions() {
         let (dir, store) = fixture("no-suggestions");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "Plan meals", "", "").unwrap();
+        let task = store.save_task(None, space, None, "Plan meals", "").unwrap();
         assert!(!task.no_suggestions);
         let new = [NewSuggestion { title: "Buy rice".into(), description: String::new(), priority: 0 }];
         assert!(store.set_task_no_suggestions(task.id, true).unwrap().no_suggestions);
         // Changing something else leaves it.
-        assert!(store.save_task(Some(task.id), space, None, "Plan dinners", "", "").unwrap().no_suggestions);
+        assert!(store.save_task(Some(task.id), space, None, "Plan dinners", "").unwrap().no_suggestions);
 
         // Refused as a whole, the run can be handed in again.
         let run = store.start_run(task.id, "m").unwrap().id;
@@ -1475,7 +1492,7 @@ mod tests {
     fn a_suggestion_becomes_an_action_item_once() {
         let (dir, store) = fixture("actions");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "Count", "", "").unwrap().id;
+        let task = store.save_task(None, space, None, "Count", "").unwrap().id;
         let new = |title: &str, priority| NewSuggestion { title: title.into(), description: " Why ".into(), priority };
 
         // All of a run's suggestions are kept, or it stays in progress.
@@ -1537,11 +1554,11 @@ mod tests {
     fn a_message_goes_to_the_next_run_alone() {
         let (dir, store) = fixture("message");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "Watch", "", "").unwrap().id;
+        let task = store.save_task(None, space, None, "Watch", "").unwrap().id;
         let waiting = || store.board().unwrap().tasks[0].message.clone();
         store.set_task_message(task, " Skip phones ").unwrap();
         // Changing something else leaves it.
-        store.save_task(Some(task), space, None, "Watch ten", "", "").unwrap();
+        store.save_task(Some(task), space, None, "Watch ten", "").unwrap();
         assert_eq!(waiting(), "Skip phones");
         let first = store.start_run(task, "m").unwrap();
         assert_eq!((first.message.as_str(), waiting().as_str()), ("Skip phones", ""));

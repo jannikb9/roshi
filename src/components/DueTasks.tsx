@@ -1,4 +1,4 @@
-import { Bot, CalendarClock, Compass, GripVertical, History, Maximize2, Minimize2, Power, PowerOff, Scan } from "lucide-react";
+import { CalendarClock, Compass, GripVertical, History, Maximize2, Minimize2, Power, PowerOff, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { runPrompt } from "../lib/agent";
 import { dayAndTime, scheduleText } from "../lib/schedule";
@@ -7,10 +7,12 @@ import { focusedSpace, useStore } from "../store";
 import type { DueOrder, DueTask, Run, ScheduledTask, Task } from "../types";
 import { ConnectAgentButton } from "./ConnectAgent";
 import { SaveError } from "./Dialogs";
+import { Editable } from "./Editable";
 import { Markdown, firstLine } from "./Markdown";
 import { expiryText, RunDetail, RunIcon, UsefulMark } from "./RunHistory";
 import { NextMessage } from "./NextMessage";
 import { PromptButton } from "./PromptButton";
+import { describeRoutine } from "./TaskCard";
 import { Ghost, useDrag } from "./useDrag";
 import { Button, IconButton, Switch, Tooltip } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
@@ -475,18 +477,8 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
           {due.explores && " It's on top to try what hasn't run in the longest time."}
         </p>
         {due.reports > 0 && <p className="tabular mt-1 text-[13px] leading-5 text-fg-muted">So far: {record(due)}.</p>}
-        {task.notes && <Markdown text={task.notes} className="selectable mt-3 max-w-[70ch] text-[13px] leading-5 text-fg-muted" />}
-        <div className="mt-5 mb-1.5 flex items-center justify-between">
-          <h3 className={title}>Instructions</h3>
-          <Button className="text-fg-subtle" onClick={() => set({ promptOf: task.id })}>
-            <Bot className="size-3.5" /> {task.agentPrompt ? "Edit" : "Add"}
-          </Button>
-        </div>
-        {task.agentPrompt ? (
-          <div className="selectable max-h-80 overflow-y-auto rounded-lg bg-bg-raised px-4 py-3 font-mono text-[12px] leading-5 break-words whitespace-pre-wrap text-fg-muted">{task.agentPrompt}</div>
-        ) : (
-          <p className="text-[13px] text-fg-subtle">None. An agent goes by the title and details.</p>
-        )}
+        <h3 className={cn(title, "mt-5 mb-1")}>Description</h3>
+        <TaskDescription key={task.id} task={task} />
         <NextMessage task={task} className="mt-5" />
         <div className="mt-5 flex items-center justify-between">
           <h3 className={title}>Suggested tasks</h3>
@@ -535,5 +527,18 @@ function TaskDetail({ due, task, why, doNext }: { due: DueTask; task: Task; why:
         <RunButton task={task} variant="primary" />
       </div>
     </>
+  );
+}
+
+/** Clicking it writes in it. */
+function TaskDescription({ task }: { task: Task }) {
+  const update = useStore((s) => s.updateTask);
+  const [writing, setWriting] = useState(false);
+  const text = "max-w-[70ch] text-[13px] leading-5 text-fg-muted";
+  if (writing) return <Editable label="Description" value={task.notes ?? ""} multiline placeholder={describeRoutine} focus onSave={(notes) => void update(task.id, { notes })} onDone={() => setWriting(false)} className={text} />;
+  return (
+    <button type="button" onClick={() => setWriting(true)} className={cn(text, "block w-full cursor-text text-left")}>
+      {task.notes ? <Markdown text={task.notes} /> : <span className="text-fg-faint">{describeRoutine}</span>}
+    </button>
   );
 }

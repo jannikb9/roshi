@@ -228,14 +228,14 @@ fn hand_out(store: &Store, workspace: i64, task: &Task, run: &Run, json: bool) -
     let memory = store.memory(task.id)?;
     if json {
         // Named as in the app.
-        let routine = json!({ "id": task.id, "title": task.title, "instructions": task.agent_prompt, "details": task.notes, "noSuggestions": task.no_suggestions });
+        let routine = json!({ "id": task.id, "title": task.title, "description": task.notes, "noSuggestions": task.no_suggestions });
         let brief = json!({
             // A number where it always was one.
             "run": if workspace == FIRST { json!(run.id) } else { json!(run_name(workspace, run.id)) },
             "routine": routine,
             "topic": { "name": space, "description": description },
             "group": group,
-            // For this run alone, unlike the instructions and the details.
+            // For this run alone, unlike the description.
             "message": Some(&run.message).filter(|m| !m.is_empty()),
             "memory": memory,
         });
@@ -266,11 +266,8 @@ fn brief(task: &Task, run: &str, space: &str, description: &str, group: Option<&
     if !description.is_empty() {
         text += &format!("\nAbout the topic:\n{description}\n");
     }
-    if !task.agent_prompt.is_empty() {
-        text += &format!("\nWhat to do:\n{}\n", task.agent_prompt);
-    }
     if !task.notes.is_empty() {
-        text += &format!("\nDetails:\n{}\n", task.notes);
+        text += &format!("\nWhat to do:\n{}\n", task.notes);
     }
     if !message.is_empty() {
         text += &format!("\nMessage from the user, for this run only:\n{message}\n");
@@ -503,7 +500,7 @@ mod tests {
         let space = store.save_space(None, "Activation", "Two conditions:\n- weak\n- strong", "gray").unwrap();
         let bare = store.save_space(None, "Payment", "", "gray").unwrap();
         let read = |space_id, prompt| {
-            let task = store.save_task(None, space_id, None, "Chart", "", prompt).unwrap();
+            let task = store.save_task(None, space_id, None, "Chart", prompt).unwrap();
             let run = store.start_run(task.id, "model").unwrap();
             let (space, description, group) = whereabouts(&store, &task).unwrap();
             brief(&task, &run_name(FIRST, run.id), &space, &description, group.as_deref(), "", None)
@@ -512,7 +509,7 @@ mod tests {
         assert!(text.contains("Topic: Activation\n\nAbout the topic:\nTwo conditions:\n- weak\n- strong\n\nWhat to do:\nMake a chart.\n"), "{text}");
         let text = read(bare.id, "Make a chart.");
         assert!(text.contains("Topic: Payment\n\nWhat to do:\nMake a chart.\n"), "{text}");
-        // Without instructions, the title says it all.
+        // Without a description, the title says it all.
         let text = read(bare.id, "");
         assert!(text.contains("of “Chart”\nTopic: Payment\n\nWhen it's done"), "{text}");
         drop(store);
@@ -525,7 +522,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let store = Store::open_at(&path).unwrap();
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "Watch", "", "Watch ten.").unwrap();
+        let task = store.save_task(None, space, None, "Watch", "Watch ten.").unwrap();
         let run = store.start_run(task.id, "model").unwrap();
         let text = brief(&task, &run_name(2, run.id), "A", "", None, "", None);
         // As it has to be handed in, or the result would go to the first workspace.

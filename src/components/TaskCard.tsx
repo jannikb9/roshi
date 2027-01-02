@@ -1,4 +1,4 @@
-import { Bot, CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
+import { CalendarClock, CircleDashed, Clock, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { scheduleText } from "../lib/schedule";
 import { cn, runState } from "../lib/utils";
@@ -8,8 +8,11 @@ import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, MenuLine } from "./LookMenu";
 import { Markdown } from "./Markdown";
 import { RunIcon, stateLabel } from "./RunHistory";
-import { GroupIcon, Switch, Tooltip } from "./ui";
+import { GroupIcon, Switch } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
+
+/** What an empty description says. Agents go by it, so it's for how they do the task too. */
+export const describeRoutine = "Describe this routine and tell your agent what to do";
 
 /** A column that tasks can be dropped in. */
 export function Column({ id, spaceId, areaId, faded, children }: Place & { id?: string; faded?: boolean; children: ReactNode }) {
@@ -73,7 +76,6 @@ export function TaskCard({ task }: { task: Task }) {
   const open = (e: MouseEvent<HTMLElement>) => {
     if (endsDrag(e)) return;
     const on = clicked(e);
-    if (on.closest("[data-prompt]")) return set({ promptOf: task.id });
     if (on.closest("[data-schedule]")) return set({ scheduleOf: task.id });
     const run = on.closest<HTMLElement>("[data-run]")?.dataset.run;
     if (run) return showDue({ runId: run });
@@ -109,16 +111,7 @@ function TaskText({ task }: { task: Task }) {
   const todo = actionItems.filter((item) => !item.doneAt && runs.some((r) => r.suggestions.some((one) => one.id === item.suggestionId)));
   return (
     <>
-      <span className="mt-0.5 flex shrink-0 flex-col gap-1.5">
-        <CircleDashed className="size-3.5 text-fg-faint" />
-        {task.agentPrompt && (
-          <Tooltip label="Has instructions" side="left">
-            <span data-prompt className="text-fg-subtle hover:text-fg">
-              <Bot role="img" aria-label="Has instructions" className="size-3.5" />
-            </span>
-          </Tooltip>
-        )}
-      </span>
+      <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
       <span className="min-w-0 flex-1">
         <span className={cn(title, "block break-words", task.disabled && "text-fg-subtle!")}>{task.title}</span>
         {task.notes && (
@@ -166,39 +159,21 @@ function TaskText({ task }: { task: Task }) {
   );
 }
 
-/** The card with its title and details to write in, and on its left the way to its instructions if it has some. */
+/** The card with its title and description to write in. */
 function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "notes" | "message"; fresh?: boolean }) {
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateTask);
   const tell = useStore((s) => s.setTaskMessage);
-  const set = useStore((s) => s.set);
   // Without a message, only the menu leads to writing one. As it was at first, so a run that takes the message doesn't take the field away.
   const [hasMessage] = useState(() => !!task.message || field === "message");
   const done = () => edit(null);
   return (
     // `relative` gives it a layer of its own. Without one, WebKit leaves part of it on the board once it's gone.
     <div data-card data-editor className={cn(card, "relative border-accent")}>
-      {/* The text keeps the focus until the dialog takes it, which saves it. By keyboard the menu leads there. */}
-      <div className="mt-0.5 flex shrink-0 flex-col gap-1.5">
-        <CircleDashed className="size-3.5 text-fg-faint" />
-        {task.agentPrompt && (
-          <Tooltip label="Edit instructions" side="left">
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Edit instructions"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => set({ promptOf: task.id })}
-              className="-m-1 rounded p-1 text-fg-subtle hover:bg-bg-hover hover:text-fg"
-            >
-              <Bot aria-hidden className="size-3.5" />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+      <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
       <div className="flex min-w-0 flex-1 flex-col">
         <Editable label="Routine" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
-        <Editable label="Details" value={task.notes ?? ""} multiline placeholder="Add details" focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
+        <Editable label="Description" value={task.notes ?? ""} multiline placeholder={describeRoutine} focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
         {hasMessage && (
           <div className={cn(message, "flex text-fg-muted")}>
             <MessageSquare aria-hidden className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
@@ -210,7 +185,7 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
   );
 }
 
-/** What a task can have done to it besides writing in it: whether it's enabled, its instructions, a message for its next run, its schedule, its history, whether it suggests tasks, the other way to move it, and deleting it. */
+/** What a task can have done to it besides writing in it: whether it's enabled, a message for its next run, its schedule, its history, whether it suggests tasks, the other way to move it, and deleting it. */
 function TaskMenu({ task }: { task: Task }) {
   const areas = useStore((s) => s.areas);
   const update = useStore((s) => s.updateTask);
@@ -242,17 +217,6 @@ function TaskMenu({ task }: { task: Task }) {
               <Switch checked={!task.disabled} />
             </button>
             <MenuLine />
-            <button
-              type="button"
-              onClick={() => {
-                close();
-                set({ promptOf: task.id });
-              }}
-              className={item}
-            >
-              <Bot className="size-3.5" />
-              {task.agentPrompt ? "Edit instructions" : "Add instructions"}
-            </button>
             <button
               type="button"
               onClick={() => {

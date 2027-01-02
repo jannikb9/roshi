@@ -8,14 +8,15 @@ installed version when it offers an update, and the release's page on GitHub sho
 - **Delegate a task to an agent**: **Delegate** in the list of tasks copies a prompt to paste into Claude Code. The agent marks the task as in progress, does it, asks you whether it's completed, and then marks it as done in Roshi.
 - **Tasks in progress**: they're at the top of the list. Change how far a task is next to its priority, or with `roshi tasks start` and `roshi tasks done`.
 - **Where Linear tickets start**: pick the status that new ones get, such as Backlog, and a priority for all of them if it shouldn't be the task's. Both are in Settings, for each workspace.
+- **One description per routine**: what a routine is about and what the agent should do are written in one place, on its card or in the queue. Instructions you already wrote are now at the end of the description.
 - **No Linear, no reminder**: dismiss the line below a task that offers to connect Linear, for each workspace. Settings still has it.
-- **A quieter card**: editing a routine on the board no longer offers a message for the next run below its details, and a routine without instructions has no icon for them. Both are in the routine's menu.
+- **A quieter card**: editing a routine on the board no longer offers a message for the next run below its description. It's in the routine's menu.
 - **A switch to enable a routine**: it's at the top of the routine's menu on the board, where Disable was further down.
 - **Deleting asks in a dialog**: it names what you're about to delete and says what goes with it, everywhere in the app.
-- **No more leftovers**: a routine with long details no longer leaves part of its card on the board after you've edited it.
+- **No more leftovers**: a routine with a long description no longer leaves part of its card on the board after you've edited it.
 - **Reports can be updated**: ask the agent about its report, and it can put the answer in with `roshi routine update`. Tasks you already added stay.
 - **Add a task from the command line**: `roshi tasks add "Buy rice"`, with a description and a priority if you like. Agents can use it too.
-- **`--json` says what the app says**: `roshi routine next` and `roshi routine start` now give a `topic` instead of a `problemSpace`, and the routine's `instructions` and `details` instead of its `prompt` and `notes`. The copy of the routine under `task` is gone. If a script of yours reads them, change it there.
+- **`--json` says what the app says**: `roshi routine next` and `roshi routine start` now give a `topic` instead of a `problemSpace`, and the routine's `description` instead of its `prompt` and `notes`. The copy of the routine under `task` is gone. If a script of yours reads them, change it there.
 - **Writing stays still**: a message, a description or a note no longer jumps up and down with each key.
 - **Topics in the run history**: each run shows its routine's topic and group, so that routines with the same name can be told apart.
 

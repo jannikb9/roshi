@@ -95,6 +95,8 @@ struct TaskRow {
     group_id: Option<i64>,
     title: String,
     notes: String,
+    /// What boards saved by older versions have beside the notes. It's empty in new ones, where those versions still look for it.
+    #[serde(default)]
     agent_prompt: String,
     due_position: i64,
     created_at: i64,
@@ -257,7 +259,7 @@ impl Contents {
                     group_id: r.get("group_id")?,
                     title: r.get("title")?,
                     notes: r.get("notes")?,
-                    agent_prompt: r.get("agent_prompt")?,
+                    agent_prompt: String::new(),
                     due_position: r.get("due_position")?,
                     created_at: r.get("created_at")?,
                     schedule: crate::board::schedule_from_row(r)?,
@@ -367,8 +369,8 @@ impl Contents {
         for t in &self.tasks {
             let schedule = t.schedule.as_ref().map(serde_json::to_string).transpose().map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
             tx.execute(
-                "INSERT INTO tasks (id, space_id, group_id, title, notes, agent_prompt, due_position, created_at, schedule, scheduled_at, disabled, message, no_suggestions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.agent_prompt, t.due_position, t.created_at, schedule, t.scheduled_at, t.disabled, t.message, t.no_suggestions],
+                "INSERT INTO tasks (id, space_id, group_id, title, notes, due_position, created_at, schedule, scheduled_at, disabled, message, no_suggestions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![t.id, t.space_id, t.group_id, t.title, t.notes, t.due_position, t.created_at, schedule, t.scheduled_at, t.disabled, t.message, t.no_suggestions],
             )?;
         }
         for r in &self.runs {
@@ -405,6 +407,14 @@ fn encode(contents: &Contents, saved_at: i64) -> Result<String> {
     serde_json::to_string(&envelope).map_err(|e| e.to_string())
 }
 
+/// The notes with what older versions kept beside them, as the database was upgraded.
+fn with_prompt(task: &mut TaskRow) {
+    let prompt = std::mem::take(&mut task.agent_prompt);
+    if !prompt.is_empty() {
+        task.notes = if task.notes.is_empty() { prompt } else { format!("{}\n\n{prompt}", task.notes) };
+    }
+}
+
 /// What `encode` wrote and when. `what` is what to call it when it can't be read.
 fn decode(bytes: &[u8], what: &str) -> Result<(Contents, i64)> {
     let damaged = || format!("{what} is damaged: part of it is missing or was changed.");
@@ -423,7 +433,8 @@ fn decode(bytes: &[u8], what: &str) -> Result<(Contents, i64)> {
     if checksum(envelope.board.get()) != envelope.checksum {
         return Err(damaged());
     }
-    let contents: Contents = serde_json::from_str(envelope.board.get()).map_err(|_| damaged())?;
+    let mut contents: Contents = serde_json::from_str(envelope.board.get()).map_err(|_| damaged())?;
+    contents.tasks.iter_mut().for_each(with_prompt);
     contents.check().map_err(|e| format!("{what} is damaged: {e}."))?;
     Ok((contents, envelope.saved_at))
 }
@@ -627,8 +638,8 @@ mod tests {
         let a = store.save_group(None, space, "Recordings", "video", "blue").unwrap().id;
         let b = store.save_group(None, space, "Analytics", "chart", "green").unwrap().id;
         store.move_group(b, space, Some(a)).unwrap();
-        let done = store.save_task(None, space, Some(a), "Watch 20 sessions", "First orders", "Open them").unwrap().id;
-        let other = store.save_task(None, space, None, "Count", "", "Count them").unwrap().id;
+        let done = store.save_task(None, space, Some(a), "Watch 20 sessions", "First orders\n\nOpen them").unwrap().id;
+        let other = store.save_task(None, space, None, "Count", "Count them").unwrap().id;
         let run = store.start_run(done, "m").unwrap().id;
         let artifacts = [Artifact { name: "b.html".into(), content: "<h1>“Hi”</h1>".into() }, Artifact { name: "a.html".into(), content: "A".into() }];
         let suggestions = [NewSuggestion { title: "Fix it".into(), description: "Soon".into(), priority: 2 }, NewSuggestion { title: "Not this".into(), description: String::new(), priority: 0 }];
@@ -682,6 +693,19 @@ mod tests {
         assert!(fresh.revisions().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    #[test]
+    fn instructions_of_older_boards_become_part_of_the_description() {
+        let (dir, store) = fixture("old-instructions");
+        fill(&store);
+        let mut before = contents(&store);
+        for (task, (notes, prompt)) in before.tasks.iter_mut().zip([("Why", "How"), ("", "How")]) {
+            (task.notes, task.agent_prompt) = (notes.into(), prompt.into());
+        }
+        let (read, _) = decode(encode(&before, 0).unwrap().as_bytes(), "It").unwrap();
+        assert_eq!(read.tasks.iter().map(|t| (t.notes.as_str(), t.agent_prompt.as_str())).collect::<Vec<_>>(), [("Why\n\nHow", ""), ("How", "")]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -800,7 +824,7 @@ mod tests {
         let (_, task) = fill(&store);
         let saved = store.save_revision("Before").unwrap();
         let space = contents(&store).spaces[0].id;
-        let new = store.save_task(None, space, None, "New", "", "Do it").unwrap().id;
+        let new = store.save_task(None, space, None, "New", "Do it").unwrap().id;
         let (stays, goes) = (store.start_run(task, "m").unwrap().id, store.start_run(new, "m").unwrap().id);
 
         let said = store.restore_revision(saved.id, true).unwrap();

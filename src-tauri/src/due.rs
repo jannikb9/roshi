@@ -444,8 +444,8 @@ mod tests {
     fn only_tasks_with_no_open_run_are_due() {
         let (dir, store) = fixture("which");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str, prompt: &str| store.save_task(None, space, None, title, "", prompt).unwrap().id;
-        // One without instructions is due as any other.
+        let task = |title: &str, prompt: &str| store.save_task(None, space, None, title, prompt).unwrap().id;
+        // One without a description is due as any other.
         let (a, c) = (task("A", "Do it"), task("C", ""));
         assert_eq!(ids(&store.due().unwrap()), [a, c]);
 
@@ -468,7 +468,7 @@ mod tests {
     fn smart_order_runs_what_paid_off_and_explores_every_fifth_time() {
         let (dir, store) = fixture("smart");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "Do it").unwrap().id;
         let (paid, dull, fresh) = (task("Paid"), task("Dull"), task("Fresh"));
         // Both waited four days, but one led to action items, and twice.
         ran(&store, paid, 9, true);
@@ -489,7 +489,7 @@ mod tests {
     fn other_orders_and_your_own() {
         let (dir, store) = fixture("orders");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "Do it").unwrap().id;
         let (a, b, c) = (task("A"), task("B"), task("C"));
         ran(&store, a, 3, false);
         ran(&store, a, 2, false);
@@ -514,10 +514,10 @@ mod tests {
         store.set_run_reviewed(run.id, true).unwrap();
         assert_eq!(ids(&store.due().unwrap()), [c, a, b]);
 
-        // A new one comes last, and writing its instructions doesn't move the others.
-        let late = store.save_task(None, space, None, "Late", "", "").unwrap();
-        store.save_task(Some(c), space, None, "C", "", "").unwrap();
-        store.save_task(Some(late.id), space, None, "Late", "", "Do it").unwrap();
+        // A new one comes last, and writing its description doesn't move the others.
+        let late = store.save_task(None, space, None, "Late", "").unwrap();
+        store.save_task(Some(c), space, None, "C", "").unwrap();
+        store.save_task(Some(late.id), space, None, "Late", "Do it").unwrap();
         assert_eq!(ids(&store.due().unwrap()), [c, a, b, late.id]);
         assert!(store.run(999).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -527,7 +527,7 @@ mod tests {
     fn a_task_you_pick_starts_over_the_limit_but_not_twice() {
         let (dir, store) = fixture("picked");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str| store.save_task(None, space, None, title, "", "").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "").unwrap().id;
         let (a, b) = (task("A"), task("B"));
         store.set_run_limit(1).unwrap();
         store.start_run(a, "m").unwrap();
@@ -548,7 +548,7 @@ mod tests {
     fn a_due_task_says_how_many_reports_were_useful() {
         let (dir, store) = fixture("useful");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = store.save_task(None, space, None, "A", "", "Do it").unwrap().id;
+        let task = store.save_task(None, space, None, "A", "Do it").unwrap().id;
         let record = || {
             let due = store.due().unwrap();
             (due.tasks[0].runs, due.tasks[0].reports, due.tasks[0].useful)
@@ -590,7 +590,7 @@ mod tests {
     fn only_so_many_runs_are_open_and_runs_expire() {
         let (dir, store) = fixture("limit");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let tasks: Vec<i64> = (0..4).map(|i| store.save_task(None, space, None, &format!("T{i}"), "", "Do it").unwrap().id).collect();
+        let tasks: Vec<i64> = (0..4).map(|i| store.save_task(None, space, None, &format!("T{i}"), "Do it").unwrap().id).collect();
         assert_eq!(store.settings().unwrap(), Settings { run_limit: 5, run_expiry_minutes: 240, agent: None });
         store.set_run_limit(2).unwrap();
         let due = store.due().unwrap();
@@ -637,7 +637,7 @@ mod tests {
     fn a_scheduled_task_is_due_at_its_time_and_before_the_queue() {
         let (dir, store) = fixture("scheduled");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "Do it").unwrap().id;
         let (queued, plan) = (task("Queued"), task("Food plan"));
         store.set_run_limit(1).unwrap();
         started(store.next_task("m").unwrap());
@@ -685,7 +685,7 @@ mod tests {
     fn agents_do_not_get_a_disabled_task() {
         let (dir, store) = fixture("disabled");
         let space = store.save_space(None, "A", "", "gray").unwrap().id;
-        let task = |title: &str| store.save_task(None, space, None, title, "", "Do it").unwrap().id;
+        let task = |title: &str| store.save_task(None, space, None, title, "Do it").unwrap().id;
         let (queued, watch) = (task("Queued"), task("Watch"));
         store.set_task_schedule(watch, Some(&daily(30))).unwrap();
         store.conn.execute("UPDATE tasks SET scheduled_at = 0 WHERE id = ?1", [watch]).unwrap();
@@ -696,7 +696,7 @@ mod tests {
         // What was in progress can be handed in, and changing it otherwise doesn't enable it.
         store.complete_run(run.id, "Done", &[], &[], None).unwrap();
         store.set_run_reviewed(run.id, true).unwrap();
-        assert!(store.save_task(Some(queued), space, None, "Renamed", "", "Do it").unwrap().disabled);
+        assert!(store.save_task(Some(queued), space, None, "Renamed", "Do it").unwrap().disabled);
         let due = store.due().unwrap();
         assert!(due.tasks.is_empty() && due.scheduled.is_empty());
         assert_eq!(store.next_task("m").unwrap(), Next::Nothing);

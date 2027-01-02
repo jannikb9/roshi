@@ -1,9 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useStore } from "../store";
-import type { Task } from "../types";
-import { MarkdownField } from "./MarkdownField";
 import { Button, Kbd } from "./ui";
 
 /** Whether something is being written in place: then Esc only ends that. */
@@ -118,67 +116,5 @@ export function ShortcutsDialog() {
         </div>
       ))}
     </Sheet>
-  );
-}
-
-/** Where a task's instructions are written. Its Markdown shows formatted as you write it, as a description's does. */
-export function AgentPromptDialog() {
-  const task = useStore((s) => s.tasks.find((t) => t.id === s.promptOf));
-  return task ? <AgentPrompt key={task.id} task={task} /> : null;
-}
-
-function AgentPrompt({ task }: { task: Task }) {
-  const set = useStore((s) => s.set);
-  const update = useStore((s) => s.updateTask);
-  const saveError = useStore((s) => s.saveError);
-  const [text, setText] = useState(task.agentPrompt ?? "");
-  const [failed, setFailed] = useState(false);
-  const close = () => set({ promptOf: null });
-  const save = async () => {
-    await update(task.id, { agentPrompt: text.trim() });
-    // What was written stays here until it's saved.
-    if (useStore.getState().saveError) setFailed(true);
-    else close();
-  };
-  return (
-    <Sheet open onClose={close} keep title="Instructions" className="flex max-h-[85vh] w-[600px] max-w-[calc(100vw-32px)] flex-col">
-      <p className="mt-0.5 truncate text-[12px] text-fg-subtle">{task.title}</p>
-      <PromptField text={text} onChange={setText} onSave={() => void save()} />
-      {failed && saveError && <p role="alert" className="mt-2 text-[12px] break-words text-del">{saveError}</p>}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button onClick={close}>Cancel</Button>
-        <Button variant="primary" onClick={() => void save()}>
-          Save <span className="opacity-70">⌘↵</span>
-        </Button>
-      </div>
-    </Sheet>
-  );
-}
-
-/** A part of its own because the dialog's content comes after the dialog: only then is there something to focus. */
-function PromptField({ text, onChange, onSave }: { text: string; onChange: (text: string) => void; onSave: () => void }) {
-  const [before] = useState(text);
-  const box = useRef<HTMLDivElement>(null);
-  return (
-    <div
-      ref={box}
-      tabIndex={-1}
-      // Once the field is left. In it, the field has seen it already.
-      onKeyDown={(e) => e.key === "Enter" && e.metaKey && !e.defaultPrevented && onSave()}
-      className="mt-3 flex h-80 min-h-24 flex-col outline-none"
-    >
-      <MarkdownField
-        label="Instructions"
-        value={text}
-        placeholder="How should an agent do this routine?"
-        focus
-        // With something changed, Esc leaves the field, and only then closes the dialog.
-        editing={(now) => now.trim() !== before.trim()}
-        onChange={onChange}
-        onSubmit={onSave}
-        onCancel={() => box.current!.focus()}
-        className="min-h-0 flex-1 rounded-md border border-border bg-bg-inset px-3 py-2.5 text-[13px] leading-5 text-fg-muted focus-within:border-accent"
-      />
-    </div>
   );
 }

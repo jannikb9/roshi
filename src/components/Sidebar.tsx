@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Bot, CircleDashed, Keyboard, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
+import { CircleDashed, Keyboard, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { focusedSpace, useStore } from "../store";
@@ -242,8 +242,7 @@ function TaskRow({ task }: { task: Task }) {
       className={cn("relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left hover:bg-bg-hover", task.disabled && "opacity-70")}
     >
       <CircleDashed size={14} className="absolute top-2.5 left-2 text-fg-faint" />
-      <span className="line-clamp-2 pr-4 text-[13px] leading-[18px] text-fg-muted">{task.title}</span>
-      {task.agentPrompt && <Bot role="img" aria-label="Has instructions" className="absolute top-2.5 right-2 size-3.5 text-fg-subtle" />}
+      <span className="line-clamp-2 text-[13px] leading-[18px] text-fg-muted">{task.title}</span>
     </button>
   );
 }

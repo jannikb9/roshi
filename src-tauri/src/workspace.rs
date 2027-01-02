@@ -215,7 +215,7 @@ mod tests {
         let (a, b) = (all.store(FIRST).unwrap(), all.store(other.id).unwrap());
         for (store, title) in [(&a, "In A"), (&b, "In B")] {
             let space = store.save_space(None, "S", "", "gray").unwrap().id;
-            store.save_task(None, space, None, title, "", "Do it").unwrap();
+            store.save_task(None, space, None, title, "Do it").unwrap();
         }
         a.connect_agent("every hour").unwrap();
         a.set_run_limit(1).unwrap();
@@ -261,7 +261,7 @@ mod tests {
         let all = Workspaces::open_in(dir.clone()).unwrap();
         let first = all.store(FIRST).unwrap();
         let space = first.save_space(None, "Checkout", "", "gray").unwrap().id;
-        let task = first.save_task(None, space, None, "Watch", "", "Watch ten.").unwrap().id;
+        let task = first.save_task(None, space, None, "Watch", "Watch ten.").unwrap().id;
         let run = first.start_run(task, "m").unwrap().id;
         first.complete_run(run, "Done", &[], &[], None).unwrap();
         first.connect_agent("every hour").unwrap();

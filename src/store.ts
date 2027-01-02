@@ -70,8 +70,6 @@ interface State {
   /** The workspace that an agent is being connected to. */
   connectOpen: string | null;
   editing: Editing | null;
-  /** The task whose agent prompt is open in its dialog. */
-  promptOf: string | null;
   /** The task whose schedule is open in its dialog. */
   scheduleOf: string | null;
   /** Set while the run history is open: of one task, or with `null` of all. It opens at a run, or at the latest. */
@@ -148,7 +146,7 @@ interface State {
   /** Puts a topic before another in the sidebar, or with `null` after all of them. */
   moveSpace: (id: string, before: string | null) => Promise<void>;
   moveArea: (id: string, to: Slot) => Promise<void>;
-  updateTask: (id: string, change: Partial<Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt">>) => Promise<void>;
+  updateTask: (id: string, change: Partial<Pick<Task, "spaceId" | "areaId" | "title" | "notes">>) => Promise<void>;
   deleteSpace: (id: string) => Promise<void>;
   deleteArea: (id: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
@@ -210,7 +208,7 @@ interface State {
   createTicket: (id: string, teamId: string) => Promise<void>;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "workspacesOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "updateOpen" | "deleting" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "shortcutsOpen" | "connectOpen" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "updateOpen" | "deleting" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -353,7 +351,7 @@ export const useStore = create<State>((set, get) => {
   /** Shows a board that took the place of the one there was, of which nothing can stay open. */
   const replace = async (work: () => Promise<Board>) => {
     const board = await inTurn(work);
-    set({ ...board, loadError: null, saveError: null, editing: null, promptOf: null, scheduleOf: null, history: null, dueAt: null, reading: false, actionAt: null });
+    set({ ...board, loadError: null, saveError: null, editing: null, scheduleOf: null, history: null, dueAt: null, reading: false, actionAt: null });
     get().focusBoard();
   };
 
@@ -377,7 +375,6 @@ export const useStore = create<State>((set, get) => {
           handWritten: false,
           flight: s.flight + 1,
           editing: null,
-          promptOf: null,
           scheduleOf: null,
           history: null,
           dueAt: null,
@@ -417,7 +414,6 @@ export const useStore = create<State>((set, get) => {
   shortcutsOpen: false,
   connectOpen: null,
   editing: null,
-  promptOf: null,
   scheduleOf: null,
   history: null,
   dueAt: null,
