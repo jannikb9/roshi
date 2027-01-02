@@ -10,7 +10,7 @@ installed version when it offers an update, and the release's page on GitHub sho
 - **Where Linear tickets start**: pick the status that new ones get, such as Backlog, and a priority for all of them if it shouldn't be the task's. Both are in Settings, for each workspace.
 - **One description per routine**: what a routine is about and what the agent should do are written in one place, on its card or in the queue. Instructions you already wrote are now at the end of the description.
 - **No Linear, no reminder**: dismiss the line below a task that offers to connect Linear, for each workspace. Settings still has it.
-- **A quieter card**: editing a routine on the board no longer offers a message for the next run below its description. It's in the routine's menu.
+- **A quieter card**: a message for a routine's next run is an icon on its card. Point at it to read the message, click it to change it, or write one from the routine's menu.
 - **A routine's place in the queue**: its card on the board shows it as a stack, with a layer for each place. Point at it to see the number.
 - **A simpler queue**: it's the order your routines run in, and no longer counts open runs or splits the list by them. The limit is in Settings.
 - **A switch to enable a routine**: it's at the top of the routine's menu on the board, where Disable was further down.

@@ -1,5 +1,5 @@
 import { CalendarClock, CircleDashed, Ellipsis, History, ListTodo, MessageSquare, Power, PowerOff } from "lucide-react";
-import { useState, type MouseEvent, type ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { scheduleText } from "../lib/schedule";
 import { cn, runState } from "../lib/utils";
 import { useStore, type Place } from "../store";
@@ -56,7 +56,6 @@ function placeAt(x: number, y: number, task: Task): Place | null {
 const card = "flex items-start gap-2 rounded-lg border bg-bg px-3 py-2.5 text-left";
 const title = "text-[13px] leading-[18px] font-medium text-fg";
 const notes = "mt-1 text-[12px] leading-[17px] text-fg-subtle";
-const message = "mt-1.5 gap-1.5 text-[12px] leading-[17px]";
 const marker = "flex items-center gap-1 text-[11px] leading-4 hover:text-fg";
 
 /** A task that was created and that nothing has worked on. Clicking it writes in it, dragging it moves it to another group. */
@@ -120,12 +119,6 @@ function TaskText({ task }: { task: Task }) {
             <Markdown text={task.notes} className={cn(notes, "line-clamp-3")} />
           </span>
         )}
-        {task.message && (
-          <span data-message className={cn(message, "flex text-fg-muted")}>
-            <MessageSquare role="img" aria-label="Message for the next run" className="mt-0.5 size-3.5 shrink-0 text-accent" />
-            <Markdown text={task.message} className="line-clamp-3 min-w-0 flex-1" />
-          </span>
-        )}
         <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 empty:hidden">
           {open ? (
             <span data-run={open.id} className={cn(marker, "text-accent")}>
@@ -139,6 +132,20 @@ function TaskText({ task }: { task: Task }) {
                 </span>
               </Tooltip>
             )
+          )}
+          {task.message && (
+            <Tooltip
+              label={
+                <>
+                  <span className="block font-medium text-fg">Message for the next run</span>
+                  <Markdown text={task.message} className="line-clamp-12" />
+                </>
+              }
+            >
+              <span data-message role="img" aria-label="Message for the next run" className={cn(marker, "min-h-4 text-fg-subtle")}>
+                <MessageSquare className="size-3.5" />
+              </span>
+            </Tooltip>
           )}
           {task.disabled && (
             <span className={cn(marker, "text-fg-subtle")}>
@@ -161,13 +168,11 @@ function TaskText({ task }: { task: Task }) {
   );
 }
 
-/** The card with its title and description to write in. */
+/** The card with its title and description to write in, and the message for its next run if that's what you came for. */
 function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "notes" | "message"; fresh?: boolean }) {
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateTask);
   const tell = useStore((s) => s.setTaskMessage);
-  // Without a message, only the menu leads to writing one. As it was at first, so a run that takes the message doesn't take the field away.
-  const [hasMessage] = useState(() => !!task.message || field === "message");
   const done = () => edit(null);
   return (
     // `relative` gives it a layer of its own. Without one, WebKit leaves part of it on the board once it's gone.
@@ -176,10 +181,10 @@ function TaskEditor({ task, field, fresh }: { task: Task; field: "title" | "note
       <div className="flex min-w-0 flex-1 flex-col">
         <Editable label="Routine" value={task.title} focus={field === "title"} fresh={fresh} onSave={(title) => void update(task.id, { title })} onDone={done} className={title} />
         <Editable label="Description" value={task.notes ?? ""} multiline placeholder={describeRoutine} focus={field === "notes"} onSave={(notes) => void update(task.id, { notes })} onDone={done} className={notes} />
-        {hasMessage && (
-          <div className={cn(message, "flex text-fg-muted")}>
-            <MessageSquare aria-hidden className="mt-0.5 size-3.5 shrink-0 text-fg-faint" />
-            <Editable label="Message for the next run" value={task.message} multiline placeholder="Add a message for the next run" focus={field === "message"} onSave={(text) => void tell(task.id, text)} onDone={done} className="min-w-0 flex-1" />
+        {field === "message" && (
+          <div className="mt-2.5 border-t border-border pt-2 text-[12px] leading-[17px] text-fg-muted">
+            <p className="mb-0.5 text-[11px] leading-4 text-fg-subtle">Message for the next run</p>
+            <Editable label="Message for the next run" value={task.message} multiline placeholder="Add a message" focus onSave={(text) => void tell(task.id, text)} onDone={done} />
           </div>
         )}
       </div>
