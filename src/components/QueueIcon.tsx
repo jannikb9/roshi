@@ -1,3 +1,4 @@
+import { SkipForward } from "lucide-react";
 import { cn } from "../lib/utils";
 
 /** As many layers as fit in a line of a card and can still be told apart. */
@@ -5,8 +6,9 @@ const MOST = 4;
 /** How far each layer is below the one above it. */
 const STEP = 2.5;
 
-/** A routine's place in the queue, from 1, as a stack of that many layers. Further back it's one layer with dots below it, for many. */
+/** A routine's place in the queue, from 1, as a stack of that many layers. The next one has an icon of its own, and further back it's one layer with dots below it, for many. */
 export function QueueIcon({ place, className }: { place: number; className?: string }) {
+  if (place === 1) return <SkipForward aria-hidden className={cn("size-3.5 shrink-0", className)} />;
   const many = place > MOST;
   const height = 8 + ((many ? MOST : place) - 1) * STEP;
   return (

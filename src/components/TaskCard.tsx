@@ -107,6 +107,7 @@ function TaskText({ task }: { task: Task }) {
   const open = runs.find((r) => ["running", "review"].includes(runState(r, expiry)));
   /** From 1, or 0 if it isn't in the queue. */
   const place = useStore((s) => (s.due && !("error" in s.due) ? s.due.tasks.findIndex((t) => t.taskId === task.id) + 1 : 0));
+  const queued = place === 1 ? "Next in the queue" : `Number ${place} in the queue`;
   const actionItems = useStore((s) => s.actionItems);
   const todo = actionItems.filter((item) => !item.doneAt && runs.some((r) => r.suggestions.some((one) => one.id === item.suggestionId)));
   return (
@@ -126,8 +127,8 @@ function TaskText({ task }: { task: Task }) {
             </span>
           ) : (
             place > 0 && (
-              <Tooltip label={`Number ${place} in the queue`}>
-                <span data-due role="img" aria-label={`Number ${place} in the queue`} className={cn(marker, "min-h-4 text-fg-subtle")}>
+              <Tooltip label={queued}>
+                <span data-due role="img" aria-label={queued} className={cn(marker, "min-h-4 text-fg-subtle")}>
                   <QueueIcon place={place} />
                 </span>
               </Tooltip>
