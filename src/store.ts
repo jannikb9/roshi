@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
 import { NOTE_WIDTH, noteBoxes, pushes, spaceBoxes, under } from "./lib/layout";
 import * as mock from "./mock";
-import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Progress, Workspace } from "./types";
+import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Status, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Priority, Progress, Workspace } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -227,6 +227,9 @@ interface State {
   freshenLinear: (of: string) => Promise<void>;
   /** These fail with what to say about it. */
   setLinearTeam: (of: string, id: string) => Promise<void>;
+  /** What new tickets get: with `null`, the status that Linear gives them, and their action item's priority. */
+  setLinearStatus: (of: string, status: Status | null) => Promise<void>;
+  setLinearPriority: (of: string, priority: Priority | null) => Promise<void>;
   connectLinear: (of: string, key: string) => Promise<void>;
   loginLinear: (of: string) => Promise<void>;
   cancelLinearLogin: () => void;
@@ -1018,6 +1021,18 @@ export const useStore = create<State>((set, get) => {
     if (!known || Date.now() - linear.at > 24 * HOUR) await readLinear(of, false, known);
   },
   setLinearTeam: async (of, id) => linearIs(of, await api.setLinearTeam(of, id)),
+  setLinearStatus: async (of, status) => {
+    const linear = linearIn(get(), of);
+    if (!linear || !("labels" in linear) || !linear.team) return;
+    await api.setLinearStatus(of, linear.team, status);
+    linearIs(of, { ...linear, status });
+  },
+  setLinearPriority: async (of, priority) => {
+    const linear = linearIn(get(), of);
+    if (!linear || !("labels" in linear)) return;
+    await api.setLinearPriority(of, priority);
+    linearIs(of, { ...linear, priority });
+  },
   connectLinear: async (of, key) => linearIs(of, await api.linearConnect(of, key)),
   loginLinear: async (of) => {
     const login = ++linearLogins;

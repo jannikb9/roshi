@@ -11,7 +11,7 @@ import { KeychainNotice } from "./KeychainNotice";
 import { Labels } from "./Labels";
 import { DeleteItem } from "./LookMenu";
 import { Markdown } from "./Markdown";
-import { byPriority, PrioritySelect, PriorityIcon, PriorityTag } from "./Priority";
+import { byPriority, priorities, PrioritySelect, PriorityIcon, PriorityTag } from "./Priority";
 import { PromptButton } from "./PromptButton";
 import { RunIcon } from "./RunHistory";
 import { Button, IconButton, IconSelect, LinearIcon } from "./ui";
@@ -326,6 +326,8 @@ function Linear({ item }: { item: ActionItem }) {
   if ("locked" in linear) return <KeychainNotice of={workspace} />;
   const connected = "labels" in linear;
   const team = connected ? linear.teams.find((t) => t.id === linear.team) : undefined;
+  // What the ticket gets by the settings, rather than from Linear or the action item.
+  const picked = connected ? [linear.status?.name, priorities.find(([p]) => p === linear.priority)?.[1]].filter(Boolean) : [];
   if (!team) {
     const failed = "error" in linear;
     return (
@@ -364,7 +366,7 @@ function Linear({ item }: { item: ActionItem }) {
         >
           {busy ? "Creating…" : "Create Linear ticket"}
         </Button>
-        <span className="min-w-0 truncate text-[12px] text-fg-subtle">in {team.name}</span>
+        <span className="min-w-0 truncate text-[12px] text-fg-subtle">in {[team.name, ...picked].join(" · ")}</span>
       </div>
       {says(error)}
     </>

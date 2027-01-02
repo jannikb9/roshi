@@ -86,6 +86,8 @@ pub fn run() {
             revision::import_board,
             linear::linear_teams,
             linear::set_linear_team,
+            linear::set_linear_status,
+            linear::set_linear_priority,
             linear::linear_connect,
             linear::linear_login,
             linear::linear_login_cancel,

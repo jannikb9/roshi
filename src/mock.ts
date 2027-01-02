@@ -5,7 +5,7 @@
 import { timesAround } from "./lib/schedule";
 import { runState } from "./lib/utils";
 import type { Board, Sample } from "./lib/api";
-import type { ActionItem, Area, AvailableUpdate, Counts, DownloadProgress, Due, DueOrder, PickedBoard, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Suggestion, Task, Team, TeamLabel, Workspace } from "./types";
+import type { ActionItem, Area, AvailableUpdate, Counts, DownloadProgress, Due, DueOrder, PickedBoard, Replacement, Revision, Settings, Emit, Evidence, Item, Run, Space, Status, Suggestion, Task, Team, TeamLabel, Workspace } from "./types";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -232,6 +232,16 @@ export const actionItems: ActionItem[] = [
 export const teams: Team[] = [
   { id: "shop", name: "Shop" },
   { id: "platform", name: "Platform" },
+];
+
+/** Each team's, in Linear's order. */
+export const statuses: (Status & { teamId: string })[] = [
+  { id: "shop-triage", name: "Triage", teamId: "shop" },
+  { id: "shop-backlog", name: "Backlog", teamId: "shop" },
+  { id: "shop-ready", name: "Ready for implementation", teamId: "shop" },
+  { id: "shop-doing", name: "In progress", teamId: "shop" },
+  { id: "platform-backlog", name: "Backlog", teamId: "platform" },
+  { id: "platform-todo", name: "To do", teamId: "platform" },
 ];
 
 const areaLabels = { id: "area", name: "Area", single: true };

@@ -3,7 +3,7 @@ import type { Priority } from "../types";
 import { IconSelect } from "./ui";
 
 /** Linear's priorities, in the order it lists them. */
-const priorities: [Priority, string][] = [
+export const priorities: [Priority, string][] = [
   [0, "No priority"],
   [1, "Urgent"],
   [2, "High"],

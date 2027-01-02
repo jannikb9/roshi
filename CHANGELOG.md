@@ -7,6 +7,7 @@ installed version when it offers an update, and the release's page on GitHub sho
 
 - **Delegate a task to an agent**: **Delegate** in the list of tasks copies a prompt to paste into Claude Code. The agent marks the task as in progress, does it, asks you whether it's completed, and then marks it as done in Roshi.
 - **Tasks in progress**: they're at the top of the list. Change how far a task is next to its priority, or with `roshi tasks start` and `roshi tasks done`.
+- **Where Linear tickets start**: pick the status that new ones get, such as Backlog, and a priority for all of them if it shouldn't be the task's. Both are in Settings, for each workspace.
 - **No Linear, no reminder**: dismiss the line below a task that offers to connect Linear, for each workspace. Settings still has it.
 - **A quieter card**: editing a routine on the board no longer offers a message for the next run below its details, and a routine without instructions has no icon for them. Both are in the routine's menu.
 - **A switch to enable a routine**: it's at the top of the routine's menu on the board, where Disable was further down.

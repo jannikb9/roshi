@@ -1,12 +1,13 @@
 import { Plug, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { scheduleName } from "../lib/agent";
 import { cn } from "../lib/utils";
 import { linearIn, settingsIn, useStore } from "../store";
-import type { Settings as WorkspaceSettings, SettingsSection } from "../types";
+import type { Priority, Settings as WorkspaceSettings, SettingsSection } from "../types";
 import { ConnectAgentButton } from "./ConnectAgent";
 import { SaveError, Sheet } from "./Dialogs";
 import { KeychainNotice } from "./KeychainNotice";
+import { priorities } from "./Priority";
 import { expiryText } from "./RunHistory";
 import { Button, IconButton } from "./ui";
 
@@ -141,6 +142,18 @@ function ScheduledAgent({ of, agent }: { of: string; agent: WorkspaceSettings["a
   );
 }
 
+/** One of a few, in a row of its own. Those below each other line up. */
+function Choice({ label, value, disabled, onChange, children }: { label: string; value: string; disabled: boolean; onChange: (value: string) => void; children: ReactNode }) {
+  return (
+    <label className="flex items-center gap-2 text-[13px] text-fg-muted">
+      <span className="w-34 shrink-0">{label}</span>
+      <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className="h-7 max-w-64 min-w-0 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted">
+        {children}
+      </select>
+    </label>
+  );
+}
+
 function Integrations({ of }: { of: string }) {
   const linear = useStore((s) => linearIn(s, of));
   const waiting = useStore((s) => s.linearWaiting === of);
@@ -150,6 +163,8 @@ function Integrations({ of }: { of: string }) {
   const cancel = useStore((s) => s.cancelLinearLogin);
   const disconnect = useStore((s) => s.disconnectLinear);
   const setTeam = useStore((s) => s.setLinearTeam);
+  const setStatus = useStore((s) => s.setLinearStatus);
+  const setPriority = useStore((s) => s.setLinearPriority);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -203,17 +218,8 @@ function Integrations({ of }: { of: string }) {
           </Button>
         </div>
         {linear.teams.length ? (
-          <label className="mt-4 flex items-center gap-2 text-[13px] text-fg-muted">
-            Tickets go to
-            <select
-              value={linear.team ?? ""}
-              disabled={busy}
-              onChange={(e) => {
-                const id = e.target.value;
-                void attempt(() => setTeam(of, id));
-              }}
-              className="h-7 max-w-64 min-w-0 rounded-md border border-border bg-bg px-1.5 text-[12px] text-fg-muted"
-            >
+          <div className="mt-4 flex flex-col gap-2">
+            <Choice label="Tickets go to" value={linear.team ?? ""} disabled={busy} onChange={(id) => void attempt(() => setTeam(of, id))}>
               {!linear.team && (
                 <option value="" disabled>
                   Pick a team
@@ -224,8 +230,33 @@ function Integrations({ of }: { of: string }) {
                   {t.name}
                 </option>
               ))}
-            </select>
-          </label>
+            </Choice>
+            {linear.team && (
+              <>
+                <Choice label="New tickets start in" value={linear.status?.id ?? ""} disabled={busy} onChange={(id) => void attempt(() => setStatus(of, linear.statuses.find((s) => s.id === id) ?? null))}>
+                  <option value="">Linear's default</option>
+                  {linear.status && !linear.statuses.some((s) => s.id === linear.status!.id) && (
+                    <option value={linear.status.id} disabled>
+                      {linear.status.name} (not in Linear anymore)
+                    </option>
+                  )}
+                  {linear.statuses.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </Choice>
+                <Choice label="Their priority is" value={String(linear.priority ?? "")} disabled={busy} onChange={(p) => void attempt(() => setPriority(of, p === "" ? null : (Number(p) as Priority)))}>
+                  <option value="">The same as the task's</option>
+                  {priorities.map(([priority, label]) => (
+                    <option key={priority} value={priority}>
+                      {label}
+                    </option>
+                  ))}
+                </Choice>
+              </>
+            )}
+          </div>
         ) : (
           <p className="mt-4 text-[12px] text-fg-subtle">Roshi can't see any team in {linear.workspace}, so it can't create tickets there.</p>
         )}

@@ -2,7 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Channel, convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, AvailableUpdate, DownloadProgress, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Progress, Workspace } from "../types";
+import type { ActionItem, Area, AvailableUpdate, DownloadProgress, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Status, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Priority, Progress, Workspace } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -66,6 +66,9 @@ const mockConnection = (via: LinearConnection["via"], team: string | null = null
   teams: mock.teams,
   team,
   labels: team ? mock.labels.filter((l) => !l.teamId || l.teamId === team) : [],
+  statuses: mock.statuses.filter((s) => s.teamId === team),
+  status: null,
+  priority: null,
   via,
 });
 /** Counts logins in the sample, which take a moment as if someone were letting Roshi in. */
@@ -209,7 +212,19 @@ export const api = {
   linearTeams: async (of: string, ask: boolean): Promise<LinearConnection | LinearLocked | null> => (isTauri ? invoke("linear_teams", { workspace: Number(of), ask }) : (mockLinear[of] ?? null)),
 
   /** Where tickets go from now on. */
-  setLinearTeam: async (of: string, id: string): Promise<LinearConnection> => (isTauri ? invoke("set_linear_team", { workspace: Number(of), id }) : (mockLinear[of] = mockConnection(mockLinear[of]!.via, id))),
+  setLinearTeam: async (of: string, id: string): Promise<LinearConnection> => (isTauri ? invoke("set_linear_team", { workspace: Number(of), id }) : (mockLinear[of] = { ...mockConnection(mockLinear[of]!.via, id), priority: mockLinear[of]!.priority })),
+
+  /** What the team's new tickets start in. */
+  setLinearStatus: async (of: string, teamId: string, status: Status | null): Promise<void> => {
+    if (isTauri) await invoke("set_linear_status", { workspace: Number(of), teamId, status });
+    else mockLinear[of] = { ...mockLinear[of]!, status };
+  },
+
+  /** The priority of all new tickets. */
+  setLinearPriority: async (of: string, priority: Priority | null): Promise<void> => {
+    if (isTauri) await invoke("set_linear_priority", { workspace: Number(of), of: priority });
+    else mockLinear[of] = { ...mockLinear[of]!, priority };
+  },
 
   /** With an API key, in place of a login. */
   linearConnect: async (of: string, key: string): Promise<LinearConnection> => (isTauri ? invoke("linear_connect", { workspace: Number(of), key }) : (mockLinear[of] = mockConnection("key"))),

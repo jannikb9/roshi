@@ -182,6 +182,12 @@ export interface Team {
   name: string;
 }
 
+/** A status that a team's tickets can have, such as Backlog. */
+export interface Status {
+  id: string;
+  name: string;
+}
+
 /** What's in Linear for Roshi, and whether it gets in with a login in the browser or an API key. Only ever one. */
 export interface LinearConnection {
   workspace: string;
@@ -190,6 +196,12 @@ export interface LinearConnection {
   team: string | null;
   /** What that team's tickets can have: its own labels and the workspace's. Those in a group come last, group by group. */
   labels: TeamLabel[];
+  /** What its tickets can start in, in Linear's order. */
+  statuses: Status[];
+  /** What they do start in, or `null` to leave it to Linear. It may be gone from the team since it was picked. */
+  status: Status | null;
+  /** What tickets get, or `null` for their action item's. */
+  priority: Priority | null;
   via: "login" | "key";
 }
 

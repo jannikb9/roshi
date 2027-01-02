@@ -2,7 +2,7 @@
 //! personal API key, and keeps either in the system's keychain. Each workspace has its own, or none, and
 //! its own team that tickets go to.
 
-use crate::board::{data_dir, now_ms, with_store, ActionItem, Label, Result, Store, Ticket};
+use crate::board::{data_dir, now_ms, priority, with_store, ActionItem, Label, Result, Store, Ticket};
 use crate::workspace::file_name;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -56,6 +56,24 @@ pub struct LabelGroup {
 
 /// The setting with the id of the team that tickets go to.
 const TEAM: &str = "linear_team";
+/// The setting with the status that new tickets get. Without one, Linear decides.
+const STATUS: &str = "linear_status";
+/// The setting with the priority that new tickets get. Without one, it's their action item's.
+const PRIORITY: &str = "linear_priority";
+
+/// A status that a team's tickets can have, such as Backlog.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    id: String,
+    name: String,
+}
+
+/// The status that was picked. It's only for this team, as each has its own.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Picked {
+    team: String,
+    status: Status,
+}
 
 /// While developing, `ROSHI_LINEAR_URL` stands in for Linear, to try this without making tickets.
 fn stand_in() -> Option<String> {
@@ -98,6 +116,12 @@ pub struct Connection {
     team: Option<String>,
     /// What its tickets can have.
     labels: Vec<TeamLabel>,
+    /// What they can start in, in Linear's order.
+    statuses: Vec<Status>,
+    /// What they do start in, as it was called when it was picked, unless Linear decides.
+    status: Option<Status>,
+    /// What they get instead of their action item's.
+    priority: Option<i64>,
     via: &'static str,
 }
 
@@ -342,6 +366,47 @@ fn labels(endpoint: &str, key: &str, team_id: &str) -> Result<Vec<TeamLabel>> {
     Ok(labels)
 }
 
+const STATUSES: &str = "query($team: String!) { team(id: $team) { states(first: 250) { nodes { id name type position } } } }";
+
+/// The statuses that a team's tickets can start in, which are those that don't close them.
+fn statuses(endpoint: &str, key: &str, team_id: &str) -> Result<Vec<Status>> {
+    #[derive(Deserialize)]
+    struct Data {
+        team: Team,
+    }
+    #[derive(Deserialize)]
+    struct Team {
+        states: Nodes,
+    }
+    #[derive(Deserialize)]
+    struct Nodes {
+        nodes: Vec<Node>,
+    }
+    #[derive(Deserialize)]
+    struct Node {
+        #[serde(flatten)]
+        status: Status,
+        r#type: String,
+        /// Among those of its type.
+        position: f64,
+    }
+    let data: Data = call(endpoint, key, STATUSES, json!({ "team": team_id }))?;
+    let order = |node: &Node| ["triage", "backlog", "unstarted", "started"].iter().position(|t| *t == node.r#type);
+    let mut nodes: Vec<_> = data.team.states.nodes.into_iter().filter_map(|node| Some((order(&node)?, node))).collect();
+    nodes.sort_by(|(a, x), (b, y)| a.cmp(b).then(x.position.total_cmp(&y.position)));
+    Ok(nodes.into_iter().map(|(_, node)| node.status).collect())
+}
+
+/// The status that a team's new tickets get, if one was picked.
+fn picked_status(store: &Store, team_id: &str) -> Result<Option<Status>> {
+    let picked: Option<Option<Picked>> = store.setting(STATUS)?;
+    Ok(picked.flatten().filter(|p| p.team == team_id).map(|p| p.status))
+}
+
+fn fixed_priority(store: &Store) -> Result<Option<i64>> {
+    Ok(store.setting::<Option<i64>>(PRIORITY)?.flatten())
+}
+
 /// Everything Roshi needs to know from Linear. The only team there is needn't be picked.
 fn look(store: &Store, endpoint: &str, key: &str, via: &'static str) -> Result<Connection> {
     let (workspace, teams) = teams(endpoint, key)?;
@@ -352,10 +417,12 @@ fn look(store: &Store, endpoint: &str, key: &str, via: &'static str) -> Result<C
         teams => picked.filter(|id| teams.iter().any(|t| t.id == *id)),
     };
     let labels = team.as_ref().map_or(Ok(vec![]), |id| labels(endpoint, key, id))?;
-    Ok(Connection { workspace, teams, team, labels, via })
+    let statuses = team.as_ref().map_or(Ok(vec![]), |id| statuses(endpoint, key, id))?;
+    let status = team.as_ref().map_or(Ok(None), |id| picked_status(store, id))?;
+    Ok(Connection { workspace, teams, team, labels, statuses, status, priority: fixed_priority(store)?, via })
 }
 
-fn create_issue(endpoint: &str, key: &str, team_id: &str, item: &ActionItem) -> Result<Ticket> {
+fn create_issue(endpoint: &str, key: &str, team_id: &str, item: &ActionItem, status: Option<&Status>, priority: i64) -> Result<Ticket> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Data {
@@ -370,18 +437,17 @@ fn create_issue(endpoint: &str, key: &str, team_id: &str, item: &ActionItem) -> 
         identifier: String,
         url: String,
     }
-    let created: Data = call(
-        endpoint,
-        key,
-        "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { identifier url } } }",
-        json!({ "input": {
-            "teamId": team_id,
-            "title": item.title,
-            "description": item.description,
-            "priority": item.priority,
-            "labelIds": item.labels.iter().map(|l| &l.id).collect::<Vec<_>>(),
-        } }),
-    )?;
+    let mut input = json!({
+        "teamId": team_id,
+        "title": item.title,
+        "description": item.description,
+        "priority": priority,
+        "labelIds": item.labels.iter().map(|l| &l.id).collect::<Vec<_>>(),
+    });
+    if let Some(status) = status {
+        input["stateId"] = json!(status.id);
+    }
+    let created: Data = call(endpoint, key, "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { identifier url } } }", json!({ "input": input }))?;
     let issue = created.issue_create.issue.ok_or("Linear didn't create the ticket")?;
     Ok(Ticket { name: issue.identifier, url: issue.url })
 }
@@ -546,7 +612,13 @@ fn create(store: &Store, endpoint: &str, key: &str, id: i64, team_id: &str) -> R
             return Err(format!("{} {are} that this team's tickets can have anymore. Take {them} off to create the ticket.", gone.join(" and ")));
         }
     }
-    let ticket = create_issue(endpoint, key, team_id, &item)?;
+    let status = picked_status(store, team_id)?;
+    if let Some(status) = &status {
+        if !statuses(endpoint, key, team_id)?.iter().any(|s| s.id == status.id) {
+            return Err(format!("This team's tickets can't start in “{}” anymore. Pick another status in Settings to create the ticket.", status.name));
+        }
+    }
+    let ticket = create_issue(endpoint, key, team_id, &item, status.as_ref(), fixed_priority(store)?.unwrap_or(item.priority))?;
     store.set_ticket(id, &ticket).map_err(|e| format!("{} was created in Linear, but Roshi couldn't keep that: {e}", ticket.name))
 }
 
@@ -599,6 +671,18 @@ pub async fn set_linear_team(workspace: i64, id: String) -> Result<Connection> {
         look(&s, &endpoint(), &key, via)
     })
     .await
+}
+
+/// Picks the status that a team's new tickets get, or with none leaves it to Linear.
+#[tauri::command]
+pub async fn set_linear_status(workspace: i64, team_id: String, status: Option<Status>) -> Result<()> {
+    with_store(workspace, move |s| s.set_setting(STATUS, &status.map(|status| Picked { team: team_id, status }))).await
+}
+
+/// Gives all new tickets the same priority, or with none their action item's.
+#[tauri::command]
+pub async fn set_linear_priority(workspace: i64, of: Option<i64>) -> Result<()> {
+    with_store(workspace, move |s| s.set_setting(PRIORITY, &of.map(priority).transpose()?)).await
 }
 
 /// Logs in through the browser and keeps the login in place of an API key, then comes back to the front.
@@ -780,6 +864,48 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn states_of(nodes: Value) -> Value {
+        json!({ "data": { "team": { "states": { "nodes": nodes } } } })
+    }
+
+    #[test]
+    fn a_ticket_gets_the_status_and_priority_that_were_picked() {
+        let dir = std::env::temp_dir().join(format!("roshi-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open_at(&dir.join("roshi.db")).unwrap();
+        let new = || store.save_action_item(None, "Fix it", "", 1).unwrap().id;
+        let issue = json!({ "data": { "issueCreate": { "issue": { "identifier": "ENG-7", "url": "https://linear.app/x" } } } });
+        let backlog = json!([{ "id": "s1", "name": "Later", "type": "backlog", "position": 0 }]);
+        let pick = |team: &str| Some(Picked { team: team.into(), status: Status { id: "s1".into(), name: "Backlog".into() } });
+        let input = |asked: Vec<(String, String)>| serde_json::from_str::<Value>(&asked.last().unwrap().1).unwrap()["variables"]["input"].clone();
+
+        // Renamed, it's still the same one. No priority is one that can be picked too.
+        store.set_setting(STATUS, &pick("t1")).unwrap();
+        store.set_setting(PRIORITY, &Some(0)).unwrap();
+        let (url, asked) = linears("200 OK", vec![states_of(backlog), issue.clone()]);
+        create(&store, &url, "key", new(), "t1").unwrap();
+        let sent = input(asked.join().unwrap());
+        assert_eq!((&sent["stateId"], &sent["priority"]), (&json!("s1"), &json!(0)));
+
+        // Once it's gone, no ticket is asked for.
+        let (url, asked) = linear("200 OK", states_of(json!([])));
+        let id = new();
+        assert!(create(&store, &url, "key", id, "t1").unwrap_err().contains("can't start in “Backlog” anymore"));
+        asked.join().unwrap();
+        assert_eq!(store.action_item(id).unwrap().ticket, None);
+
+        // Another team's isn't this one's, and neither is picked once it's given up.
+        store.set_setting(PRIORITY, &None::<i64>).unwrap();
+        for picked in [pick("t2"), None] {
+            store.set_setting(STATUS, &picked).unwrap();
+            let (url, asked) = linear("200 OK", issue.clone());
+            create(&store, &url, "key", new(), "t1").unwrap();
+            let sent = input(vec![asked.join().unwrap()]);
+            assert_eq!((sent.get("stateId"), &sent["priority"]), (None, &json!(1)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn looks_for_the_labels_of_the_team_that_was_picked() {
         let dir = std::env::temp_dir().join(format!("roshi-team-{}", std::process::id()));
@@ -797,7 +923,7 @@ mod tests {
             assert_eq!(look(&store, &url, "key", "key").unwrap().team, None);
             asked.join().unwrap();
         }
-        let (url, asked) = linears("200 OK", vec![one, page_of(json!([]), None)]);
+        let (url, asked) = linears("200 OK", vec![one, page_of(json!([]), None), states_of(json!([]))]);
         assert_eq!(look(&store, &url, "key", "key").unwrap().team.as_deref(), Some("t1"));
         asked.join().unwrap();
 
@@ -808,10 +934,18 @@ mod tests {
         retired["retiredBy"] = json!({ "id": "u1" });
         let (url, asked) = linears(
             "200 OK",
-            vec![two, page_of(json!([node("l4", "x", many), node("l3", "Cart", area.clone()), node("l2", "bug", Value::Null)]), Some("c1")), page_of(json!([retired, node("l1", "Ads", area)]), None)],
+            vec![two, page_of(json!([node("l4", "x", many), node("l3", "Cart", area.clone()), node("l2", "bug", Value::Null)]), Some("c1")), page_of(json!([retired, node("l1", "Ads", area)]), None), states_of(json!([
+                { "id": "s5", "name": "Shipped", "type": "completed", "position": 0 },
+                { "id": "s3", "name": "Ready", "type": "unstarted", "position": 2.5 },
+                { "id": "s1", "name": "Triage", "type": "triage", "position": 9 },
+                { "id": "s2", "name": "Planned", "type": "unstarted", "position": 1 },
+                { "id": "s4", "name": "Backlog", "type": "backlog", "position": 3 },
+            ]))],
         );
         let found = look(&store, &url, "key", "key").unwrap();
         assert_eq!(found.team.as_deref(), Some("t2"));
+        assert_eq!(found.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Triage", "Backlog", "Planned", "Ready"]);
+        assert_eq!((found.status, found.priority), (None, None));
         let listed: Vec<_> = found.labels.iter().map(|l| (l.label.id.as_str(), l.group.as_ref().map(|g| (g.name.as_str(), g.single)))).collect();
         assert_eq!(listed, [("l2", None), ("l1", Some(("Area", true))), ("l3", Some(("Area", true))), ("l4", Some(("Tags", false)))]);
         let asked = asked.join().unwrap();
