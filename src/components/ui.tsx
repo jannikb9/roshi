@@ -1,6 +1,6 @@
 /** Piccolo's small controls, unchanged where they exist there. */
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { icons } from "../looks";
@@ -65,6 +65,30 @@ export function Button({ variant = "ghost", className, ...props }: ComponentProp
       )}
       {...props}
     />
+  );
+}
+
+/** Picks one of a few. The icon lies over the system's own select, which can't have any. */
+export function IconSelect<T extends string>({ label, value, options, icon, onChange }: { label: string; value: T; options: [T, string][]; icon: ReactNode; onChange: (value: T) => void }) {
+  return (
+    <div className="relative w-fit">
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 grid place-items-center">
+        {icon}
+      </span>
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+        className="h-7 appearance-none rounded-md border border-border bg-bg pr-7 pl-7.5 text-[12px] text-fg-muted hover:border-border-strong hover:text-fg"
+      >
+        {options.map(([option, name]) => (
+          <option key={option} value={option}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <ChevronDown aria-hidden className="pointer-events-none absolute inset-y-0 right-2 my-auto size-3.5 text-fg-subtle" />
+    </div>
   );
 }
 

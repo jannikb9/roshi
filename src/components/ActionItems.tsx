@@ -1,10 +1,10 @@
-import { Check, ChevronRight, Circle, CircleCheck, Copy, Link, Plus, X, type LucideIcon } from "lucide-react";
+import { Bot, Check, ChevronRight, Circle, CircleCheck, Contrast, Copy, Link, Plus, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { doPrompt } from "../lib/agent";
+import { delegatePrompt } from "../lib/agent";
 import { api } from "../lib/api";
 import { cn, runState, timeAgo } from "../lib/utils";
 import { linearIn, focusedSpace, sourceOf, useStore } from "../store";
-import type { ActionItem, Run, Suggestion, Task } from "../types";
+import type { ActionItem, Progress, Run, Suggestion, Task } from "../types";
 import { SaveError } from "./Dialogs";
 import { Editable } from "./Editable";
 import { KeychainNotice } from "./KeychainNotice";
@@ -14,10 +14,25 @@ import { Markdown } from "./Markdown";
 import { byPriority, PrioritySelect, PriorityIcon, PriorityTag } from "./Priority";
 import { PromptButton } from "./PromptButton";
 import { RunIcon } from "./RunHistory";
-import { Button, IconButton, LinearIcon } from "./ui";
+import { Button, IconButton, IconSelect, LinearIcon } from "./ui";
 import { listTitle, TaskPlace, ViewHeader } from "./ViewHeader";
 
-/** What there is to do: what isn't done, the most urgent first, then what agents suggest in runs you haven't reviewed, folded until you open it. */
+/** How far it is, by when it was started and done. */
+const progressOf = (item: ActionItem): Progress => (item.doneAt ? "done" : item.startedAt ? "inProgress" : "toDo");
+
+const progresses: [Progress, string][] = [
+  ["toDo", "To do"],
+  ["inProgress", "In progress"],
+  ["done", "Done"],
+];
+
+function ProgressIcon({ progress, className }: { progress: Progress; className: string }) {
+  if (progress === "done") return <CircleCheck className={cn("text-add", className)} />;
+  if (progress === "inProgress") return <Contrast className={cn("text-accent", className)} />;
+  return <Circle className={cn("text-fg-subtle", className)} />;
+}
+
+/** What there is to do: what's in progress and what isn't started, the most urgent first, then what agents suggest in runs you haven't reviewed, folded until you open it. */
 export function ActionItems() {
   const s = useStore();
   const { freshenLinear, handWritten, actionAt, workspace } = s;
@@ -34,7 +49,9 @@ export function ActionItems() {
     if (!task || handWritten || (inFocus && task.spaceId !== inFocus) || runState(run, s.settings.runExpiryMinutes) !== "review") return [];
     return run.suggestions.filter((one) => !s.actionItems.some((item) => item.suggestionId === one.id)).map((suggestion) => ({ suggestion, run, task }));
   }).sort((a, b) => byPriority(a.suggestion, b.suggestion));
-  const listed = [...open, ...done];
+  const started = open.filter(({ item }) => item.startedAt);
+  const toDo = open.filter(({ item }) => !item.startedAt);
+  const listed = [...started, ...toDo, ...done];
   const shown = listed.find(({ item }) => item.id === actionAt?.id) ?? listed[0];
 
   return (
@@ -46,7 +63,8 @@ export function ActionItems() {
       </ViewHeader>
       <div className="relative flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-3 pb-8">
-          <Items title="To do" list={open} shown={shown?.item} />
+          <Items title="In progress" list={started} shown={shown?.item} />
+          <Items title="To do" list={toDo} shown={shown?.item} />
           {suggested.length > 0 && (
             <section className="mb-4">
               <h2>
@@ -70,7 +88,7 @@ export function ActionItems() {
   );
 }
 
-/** The action items that are done, or those that aren't. */
+/** The action items that are equally far. */
 function Items({ title, list, shown }: { title: string; list: { item: ActionItem; source: { task: Task } | null }[]; shown: ActionItem | undefined }) {
   if (!list.length) return null;
   return (
@@ -117,34 +135,34 @@ function SuggestedRow({ suggestion, run, task }: { suggestion: Suggestion; run: 
   );
 }
 
-/** Has an agent do an action item, which marks it as done once you say that it is. */
-function DoButton({ item }: { item: ActionItem }) {
+/** Has an agent do an action item, which marks it as in progress, and as done once you say that it is. */
+function DelegateButton({ item }: { item: ActionItem }) {
   return (
     <PromptButton
       variant="outline"
       // As wide as when it says “Copied”, so the title beside it doesn't move.
-      className="mt-1.5 mr-2.5 min-w-[84px] justify-center bg-bg"
-      action="Do"
+      className="mt-1.5 mr-2.5 min-w-[94px] justify-center bg-bg"
+      action="Delegate"
+      icon={Bot}
       title={item.title}
-      hint="Copies a prompt that does this task. Paste it into a Claude Code session on this Mac. It asks you before it marks the task as done."
-      prompt={(workspace) => doPrompt(workspace, item)}
+      hint="Copies a prompt that has an agent do this task. Paste it into a Claude Code session on this Mac. It asks you before it marks the task as done."
+      prompt={(workspace) => delegatePrompt(workspace, item)}
     />
   );
 }
 
 function Row({ item, task, selected }: { item: ActionItem; task: Task | undefined; selected: boolean }) {
   const set = useStore((s) => s.set);
-  const setDone = useStore((s) => s.setActionItemDone);
-  const Mark = item.doneAt ? CircleCheck : Circle;
+  const setProgress = useStore((s) => s.setActionItemProgress);
   return (
     <div className={cn("mb-0.5 flex items-start rounded-lg", selected ? "bg-bg-active" : "hover:bg-bg-hover")}>
       <button
         type="button"
         aria-label={`${item.doneAt ? "Not done yet" : "Mark as done"}: ${item.title}`}
-        onClick={() => void setDone(item.id, !item.doneAt)}
-        className={cn("grid size-[34px] shrink-0 place-items-center rounded-lg hover:text-fg", item.doneAt ? "text-add" : "text-fg-subtle")}
+        onClick={() => void setProgress(item.id, item.doneAt ? "toDo" : "done")}
+        className="grid size-[34px] shrink-0 place-items-center rounded-lg hover:*:text-fg"
       >
-        <Mark className="size-4" />
+        <ProgressIcon progress={progressOf(item)} className="size-4" />
       </button>
       <button type="button" data-row aria-current={selected} onClick={() => set({ actionAt: { id: item.id } })} className="flex min-w-0 flex-1 gap-2.5 rounded-lg py-2 pr-2.5 pl-1 text-left">
         <PriorityIcon priority={item.priority} className="mt-0.5" />
@@ -154,7 +172,7 @@ function Row({ item, task, selected }: { item: ActionItem; task: Task | undefine
         </span>
         {item.ticket && <span className="tabular shrink-0 text-[12px] leading-[18px] text-fg-subtle">{item.ticket.name}</span>}
       </button>
-      {!item.doneAt && <DoButton item={item} />}
+      {!item.doneAt && <DelegateButton item={item} />}
     </div>
   );
 }
@@ -162,7 +180,7 @@ function Row({ item, task, selected }: { item: ActionItem; task: Task | undefine
 function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run; task: Task } | null; fresh?: boolean }) {
   const set = useStore((s) => s.set);
   const update = useStore((s) => s.updateActionItem);
-  const setDone = useStore((s) => s.setActionItemDone);
+  const setProgress = useStore((s) => s.setActionItemProgress);
   const remove = useStore((s) => s.deleteActionItem);
   const [writing, setWriting] = useState<"title" | "description" | null>(fresh ? "title" : null);
   const title = "text-[16px] leading-[22px] font-semibold text-fg";
@@ -179,7 +197,10 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
             {item.title}
           </button>
         )}
-        <PrioritySelect value={item.priority} onChange={(priority) => void update(item.id, { priority })} />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <IconSelect label="Status" value={progressOf(item)} options={progresses} icon={<ProgressIcon progress={progressOf(item)} className="size-3.5" />} onChange={(progress) => void setProgress(item.id, progress)} />
+          <PrioritySelect value={item.priority} onChange={(priority) => void update(item.id, { priority })} />
+        </div>
         <Labels item={item} />
         <div className="mt-4">
           {writing === "description" ? (
@@ -220,7 +241,7 @@ function Detail({ item, source, fresh }: { item: ActionItem; source: { run: Run;
         <div className="min-w-32">
           <DeleteItem label="Delete" title={`Delete “${item.title}”?`} warning={item.ticket ? `${item.ticket.name} stays in Linear.` : "This can't be undone."} onDelete={() => void remove(item.id)} />
         </div>
-        <Button variant="outline" onClick={() => void setDone(item.id, !item.doneAt)}>
+        <Button variant="outline" onClick={() => void setProgress(item.id, item.doneAt ? "toDo" : "done")}>
           {item.doneAt ? <Circle className="size-3.5" /> : <CircleCheck className="size-3.5 text-add" />}
           {item.doneAt ? "Not done yet" : "Mark as done"}
         </Button>

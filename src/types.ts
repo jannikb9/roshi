@@ -146,11 +146,16 @@ export interface Suggestion {
   priority: Priority;
 }
 
+/** How far an action item is. */
+export type Progress = "toDo" | "inProgress" | "done";
+
 /** Something to do, much like a ticket in Linear, which it can be turned into. */
 export interface ActionItem extends Suggestion {
   /** What it was made from, unless it was written by hand. */
   suggestionId: string | null;
   createdAt: number;
+  /** Since when it's in progress. It stays once it's done. */
+  startedAt: number | null;
   doneAt: number | null;
   /** What it became in Linear: "ENG-123". */
   ticket: { name: string; url: string } | null;

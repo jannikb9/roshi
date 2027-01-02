@@ -224,9 +224,9 @@ export const runs: Run[] = [
 ];
 
 export const actionItems: ActionItem[] = [
-  { ...runs.find((r) => r.id === "r2")!.suggestions[0], id: "a1", suggestionId: "s1", createdAt: start - 25 * HOUR, doneAt: null, ticket: { name: "SHOP-87", url: "https://linear.app" }, labels: [{ id: "bug", name: "Bug", color: "#EB5757" }] },
-  { id: "a2", suggestionId: null, title: "Ask support how often carts come up", description: "", priority: 4, createdAt: start - 20 * HOUR, doneAt: null, ticket: null, labels: [] },
-  { id: "a3", suggestionId: null, title: "Widen the date range of the recordings", description: "", priority: 3, createdAt: start - 49 * HOUR, doneAt: start - 28 * HOUR, ticket: null, labels: [] },
+  { ...runs.find((r) => r.id === "r2")!.suggestions[0], id: "a1", suggestionId: "s1", createdAt: start - 25 * HOUR, startedAt: null, doneAt: null, ticket: { name: "SHOP-87", url: "https://linear.app" }, labels: [{ id: "bug", name: "Bug", color: "#EB5757" }] },
+  { id: "a2", suggestionId: null, title: "Ask support how often carts come up", description: "", priority: 4, createdAt: start - 20 * HOUR, startedAt: start - 2 * HOUR, doneAt: null, ticket: null, labels: [] },
+  { id: "a3", suggestionId: null, title: "Widen the date range of the recordings", description: "", priority: 3, createdAt: start - 49 * HOUR, startedAt: null, doneAt: start - 28 * HOUR, ticket: null, labels: [] },
 ];
 
 export const teams: Team[] = [

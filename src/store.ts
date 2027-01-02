@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
 import { NOTE_WIDTH, noteBoxes, pushes, spaceBoxes, under } from "./lib/layout";
 import * as mock from "./mock";
-import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Workspace } from "./types";
+import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Progress, Workspace } from "./types";
 
 /**
  * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
@@ -218,7 +218,7 @@ interface State {
   /** Makes an action item of what an agent suggested. */
   addSuggestion: (suggestion: Suggestion) => Promise<void>;
   updateActionItem: (id: string, change: Partial<Pick<ActionItem, "title" | "description" | "priority">>) => Promise<void>;
-  setActionItemDone: (id: string, done: boolean) => Promise<void>;
+  setActionItemProgress: (id: string, progress: Progress) => Promise<void>;
   setActionItemLabels: (id: string, labels: Label[]) => Promise<void>;
   deleteActionItem: (id: string) => Promise<void>;
   /** Only with `ask` may macOS ask for the keychain's password: Roshi says first that it will. */
@@ -956,7 +956,6 @@ export const useStore = create<State>((set, get) => {
     try {
       const { before, itemsBefore, board } = await inTurn(async () => ({ before: get().tasks, itemsBefore: get().actionItems, board: await api.loadBoard() }));
       const messageOf = (tasks: Task[], id: string) => tasks.find((t) => t.id === id)?.message;
-      const doneAtOf = (items: ActionItem[], id: string) => items.find((item) => item.id === id)?.doneAt;
       set((s) => ({
         runs: board.runs,
         settings: { ...s.settings, agent: board.settings.agent },
@@ -966,9 +965,11 @@ export const useStore = create<State>((set, get) => {
           return message === undefined || message === task.message || task.message !== messageOf(before, task.id) ? task : { ...task, message };
         }),
         actionItems: s.actionItems.map((item) => {
-          const doneAt = doneAtOf(board.actionItems, item.id);
+          const saved = board.actionItems.find((one) => one.id === item.id);
+          const was = itemsBefore.find((one) => one.id === item.id);
+          const same = (one: ActionItem | undefined) => one?.startedAt === item.startedAt && one.doneAt === item.doneAt;
           // As with a message: one marked while this was read is newer.
-          return doneAt === undefined || doneAt === item.doneAt || item.doneAt !== doneAtOf(itemsBefore, item.id) ? item : { ...item, doneAt };
+          return !saved || same(saved) || !same(was) ? item : { ...item, startedAt: saved.startedAt, doneAt: saved.doneAt };
         }),
       }));
     } catch {
@@ -1001,7 +1002,11 @@ export const useStore = create<State>((set, get) => {
     if (item) set((s) => ({ actionItems: [...s.actionItems, item] }));
   },
   updateActionItem: (id, change) => update("actionItems", id, change, (item) => api.saveActionItem(id, item)),
-  setActionItemDone: (id, done) => update("actionItems", id, { doneAt: done ? Date.now() : null }, () => api.setActionItemDone(id, done)),
+  setActionItemProgress: (id, progress) => {
+    const item = get().actionItems.find((one) => one.id === id);
+    const startedAt = progress === "toDo" ? null : (item?.startedAt ?? (progress === "inProgress" ? Date.now() : null));
+    return update("actionItems", id, { startedAt, doneAt: progress === "done" ? (item?.doneAt ?? Date.now()) : null }, () => api.setActionItemProgress(id, progress));
+  },
   setActionItemLabels: (id, labels) => update("actionItems", id, { labels }, () => api.setActionItemLabels(id, labels)),
   deleteActionItem: async (id) => {
     if (await deleted(() => api.deleteActionItem(id))) set((s) => ({ actionItems: s.actionItems.filter((item) => item.id !== id) }));

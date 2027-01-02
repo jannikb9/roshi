@@ -155,10 +155,21 @@ pub struct ActionItem {
     /// As Linear counts: 0 is none, then 1 to 4 from urgent to low.
     pub priority: i64,
     pub created_at: i64,
+    /// Since when it's in progress. It stays once it's done.
+    pub started_at: Option<i64>,
     pub done_at: Option<i64>,
     pub ticket: Option<Ticket>,
     /// What its ticket gets in Linear.
     pub labels: Vec<Label>,
+}
+
+/// How far an action item is.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Progress {
+    ToDo,
+    InProgress,
+    Done,
 }
 
 /// A label in Linear, as it was when it was picked. Its id says which one it is, also once it's renamed.
@@ -257,6 +268,7 @@ pub(crate) fn action_item_from_row(row: &Row) -> rusqlite::Result<ActionItem> {
         description: row.get("description")?,
         priority: row.get("priority")?,
         created_at: row.get("created_at")?,
+        started_at: row.get("started_at")?,
         done_at: row.get("done_at")?,
         ticket,
         labels: serde_json::from_str(&labels).unwrap_or_default(),
@@ -309,7 +321,7 @@ pub(crate) fn artifact_name(name: &str) -> Result<String> {
 
 /// What changed about the tables since the first version, oldest first. The database's
 /// `user_version` says how many it has had.
-const UPGRADES: [&str; 16] = [
+const UPGRADES: [&str; 17] = [
     "ALTER TABLE spaces ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';
     ALTER TABLE task_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'layers';
     ALTER TABLE task_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'gray';",
@@ -359,6 +371,7 @@ const UPGRADES: [&str; 16] = [
     ALTER TABLE runs ADD COLUMN message TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE tasks ADD COLUMN no_suggestions INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE notes ADD COLUMN width INTEGER NOT NULL DEFAULT 220;",
+    "ALTER TABLE action_items ADD COLUMN started_at INTEGER;",
 ];
 
 /// After the others, in the order of the due tasks as you arrange them.
@@ -913,10 +926,17 @@ impl Store {
         sql(added.optional())?.ok_or_else(|| "That suggestion is gone or already a task".into())
     }
 
-    pub fn set_action_item_done(&self, id: i64, done: bool) -> Result<ActionItem> {
+    /// Says how far an action item is. Saying it again keeps the time it was first said.
+    pub fn set_action_item_progress(&self, id: i64, progress: Progress) -> Result<ActionItem> {
+        let item = self.action_item(id)?;
+        let (started_at, done_at) = match progress {
+            Progress::ToDo => (None, None),
+            Progress::InProgress => (item.started_at.or_else(|| Some(now_ms())), None),
+            Progress::Done => (item.started_at, item.done_at.or_else(|| Some(now_ms()))),
+        };
         let saved = self.conn.query_row(
-            "UPDATE action_items SET done_at = ?2 WHERE id = ?1 RETURNING *",
-            params![id, done.then(now_ms)],
+            "UPDATE action_items SET started_at = ?2, done_at = ?3 WHERE id = ?1 RETURNING *",
+            params![id, started_at, done_at],
             action_item_from_row,
         );
         sql(saved.optional())?.ok_or_else(|| GONE.into())
@@ -1113,8 +1133,8 @@ pub async fn add_suggestion(workspace: i64, id: i64) -> Result<ActionItem> {
 }
 
 #[tauri::command]
-pub async fn set_action_item_done(workspace: i64, id: i64, done: bool) -> Result<ActionItem> {
-    with_store(workspace, move |s| s.set_action_item_done(id, done)).await
+pub async fn set_action_item_progress(workspace: i64, id: i64, progress: Progress) -> Result<ActionItem> {
+    with_store(workspace, move |s| s.set_action_item_progress(id, progress)).await
 }
 
 #[tauri::command]
@@ -1289,7 +1309,7 @@ mod tests {
             store.save_group(None, space, name, "video", "blue").unwrap();
         }
         // As the version before left it.
-        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE tasks DROP COLUMN message; ALTER TABLE tasks DROP COLUMN no_suggestions; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE runs DROP COLUMN message; ALTER TABLE action_items DROP COLUMN labels; PRAGMA user_version = 1;").unwrap();
+        store.conn.execute_batch("ALTER TABLE task_groups DROP COLUMN position; ALTER TABLE tasks DROP COLUMN agent_prompt; ALTER TABLE tasks DROP COLUMN due_position; ALTER TABLE tasks DROP COLUMN schedule; ALTER TABLE tasks DROP COLUMN scheduled_at; ALTER TABLE tasks DROP COLUMN disabled; ALTER TABLE tasks DROP COLUMN message; ALTER TABLE tasks DROP COLUMN no_suggestions; ALTER TABLE spaces DROP COLUMN x; ALTER TABLE spaces DROP COLUMN y; ALTER TABLE spaces DROP COLUMN position; DROP TABLE notes; DROP TABLE settings; DROP TABLE revisions; ALTER TABLE runs DROP COLUMN reviewed_at; ALTER TABLE runs DROP COLUMN useful; ALTER TABLE runs DROP COLUMN memory; ALTER TABLE runs DROP COLUMN message; ALTER TABLE action_items DROP COLUMN labels; ALTER TABLE action_items DROP COLUMN started_at; PRAGMA user_version = 1;").unwrap();
         drop(store);
         let board = Store::open_at(&dir.join(DB_FILE)).unwrap().board().unwrap();
         assert_eq!(board.groups.iter().map(|g| (g.name.as_str(), g.color.as_str())).collect::<Vec<_>>(), [("1", "blue"), ("2", "blue")]);
@@ -1474,8 +1494,18 @@ mod tests {
 
         // Changing it leaves the suggestion as the agent wrote it.
         store.save_action_item(Some(item.id), "Fix it now", "", 2).unwrap();
-        assert!(store.set_action_item_done(item.id, true).unwrap().done_at.is_some());
-        assert_eq!(store.set_action_item_done(item.id, false).unwrap().done_at, None);
+        let times = |progress| store.set_action_item_progress(item.id, progress).map(|item| (item.started_at, item.done_at)).unwrap();
+        let (started, done) = times(Progress::InProgress);
+        assert!(started.is_some() && done.is_none());
+        let (still, done) = times(Progress::Done);
+        assert!(still == started && done.is_some());
+        assert_eq!(times(Progress::Done), (started, done));
+        assert_eq!(times(Progress::InProgress), (started, None));
+        assert_eq!(times(Progress::ToDo), (None, None));
+        // Done without ever having been in progress.
+        assert!(matches!(times(Progress::Done), (None, Some(_))));
+        assert_eq!(times(Progress::ToDo), (None, None));
+        assert!(store.set_action_item_progress(999, Progress::Done).is_err());
         let ticket = Ticket { name: "ENG-1".into(), url: "https://linear.app/x/issue/ENG-1".into() };
         let item = store.set_ticket(item.id, &ticket).unwrap();
         assert_eq!((item.title.as_str(), item.priority, item.ticket.as_ref()), ("Fix it now", 2, Some(&ticket)));

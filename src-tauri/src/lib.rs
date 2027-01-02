@@ -66,7 +66,7 @@ pub fn run() {
             board::set_run_useful,
             board::save_action_item,
             board::add_suggestion,
-            board::set_action_item_done,
+            board::set_action_item_progress,
             board::set_action_item_labels,
             board::delete_action_item,
             due::due_tasks,

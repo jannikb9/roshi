@@ -35,7 +35,7 @@ One scheduled prompt is fine. With ten, you get ten schedules, reports scattered
 - **Each run knows where the last one stopped.** An agent leaves a short memory for the routine's next run, such as which recordings it already watched.
 - **You can steer the next run.** Leave a message on a routine or while you review its report. Only the next run gets it, and the instructions stay as they are.
 - **It stops when you're behind.** Once five runs are open, the queue waits until you review one. You can change that number. Routines with their own times still run.
-- **Reports become work.** Each can suggest tasks with a priority. Keep one with a click, and turn it into a Linear ticket if you use Linear. **Do** copies a prompt that has an agent do it, and it asks you before it marks the task as done.
+- **Reports become work.** Each can suggest tasks with a priority. Keep one with a click, and turn it into a Linear ticket if you use Linear. **Delegate** copies a prompt that has an agent do it. The agent marks it as in progress, and asks you before it marks it as done.
 
 ## Install
 
@@ -133,6 +133,7 @@ No, on macOS only.
 | `roshi routine done <run> --nothing-new` | Hands in a run that found nothing worth your time |
 | `roshi routine update <run> --result <file>` | Changes a report that was handed in, such as after you asked about it |
 | `roshi tasks add <title>` | Adds a task to yours, with `--description` and `--priority` if you like |
+| `roshi tasks start <task>` | Marks one of your tasks as in progress |
 | `roshi tasks done <task>` | Marks one of your tasks as done, once you confirmed it |
 | `roshi agent connected --pace <how often>` | Tells Roshi that an agent is scheduled |
 

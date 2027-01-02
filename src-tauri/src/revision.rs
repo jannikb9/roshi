@@ -147,6 +147,9 @@ struct ActionItemRow {
     description: String,
     priority: i64,
     created_at: i64,
+    /// Boards saved before tasks could be in progress don't have it.
+    #[serde(default)]
+    started_at: Option<i64>,
     done_at: Option<i64>,
     ticket: Option<Ticket>,
     /// Boards saved before there were any don't have them.
@@ -290,6 +293,7 @@ impl Contents {
                     description: item.description,
                     priority: item.priority,
                     created_at: item.created_at,
+                    started_at: item.started_at,
                     done_at: item.done_at,
                     ticket: item.ticket,
                     labels: item.labels,
@@ -383,8 +387,8 @@ impl Contents {
             let (name, url) = a.ticket.as_ref().map(|t| (&t.name, &t.url)).unzip();
             let labels = serde_json::to_string(&a.labels).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
             tx.execute(
-                "INSERT INTO action_items (id, suggestion_id, title, description, priority, created_at, done_at, ticket_name, ticket_url, labels) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![a.id, a.suggestion_id, a.title, a.description, a.priority, a.created_at, a.done_at, name, url, labels],
+                "INSERT INTO action_items (id, suggestion_id, title, description, priority, created_at, done_at, ticket_name, ticket_url, labels, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![a.id, a.suggestion_id, a.title, a.description, a.priority, a.created_at, a.done_at, name, url, labels, a.started_at],
             )?;
         }
         Ok(())
@@ -604,7 +608,7 @@ pub async fn import_board(workspace: i64, path: PathBuf) -> Result<Replacement> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{NewSuggestion, Position};
+    use crate::board::{NewSuggestion, Position, Progress};
 
     fn fixture(name: &str) -> (PathBuf, Store) {
         let dir = std::env::temp_dir().join(format!("roshi-revision-{name}-{}", std::process::id()));
@@ -633,7 +637,8 @@ mod tests {
         store.set_run_useful(run.id, true).unwrap();
         let item = store.add_suggestion(run.suggestions[0].id).unwrap().id;
         store.set_ticket(item, &Ticket { name: "ENG-1".into(), url: "https://linear.app/x".into() }).unwrap();
-        store.set_action_item_done(item, true).unwrap();
+        store.set_action_item_progress(item, Progress::InProgress).unwrap();
+        store.set_action_item_progress(item, Progress::Done).unwrap();
         store.set_action_item_labels(item, &[Label { id: "l1".into(), name: "Bug".into(), color: "#EB5757".into() }]).unwrap();
         store.save_action_item(None, "By hand", "", 1).unwrap();
         store.arrange_due(&[other, done]).unwrap();
@@ -684,7 +689,7 @@ mod tests {
         let (dir, store) = fixture("no-labels");
         fill(&store);
         let mut before = contents(&store);
-        before.action_items.iter_mut().for_each(|item| item.labels.clear());
+        before.action_items.iter_mut().for_each(|item| (item.labels, item.started_at) = (vec![], None));
         before.runs.iter_mut().for_each(|run| (run.memory, run.message) = (None, String::new()));
         before.tasks.iter_mut().for_each(|task| (task.schedule, task.scheduled_at, task.disabled, task.no_suggestions, task.message) = (None, None, false, false, String::new()));
         before.spaces.iter_mut().for_each(|space| (space.x, space.y, space.position) = (None, None, 0));

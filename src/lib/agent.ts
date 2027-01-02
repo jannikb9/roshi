@@ -55,14 +55,17 @@ export const runPrompt = (workspace: Workspace, task: Pick<Task, "id" | "title">
 
 ${steps(`routine start ${task.id} --workspace ${workspace.id}`, "If it doesn't start the routine, tell me why and stop there.")}`;
 
-/** Has one action item done now. Whether it's done is for you to say, so the agent asks before it tells Roshi. */
-export const doPrompt = (workspace: Workspace, item: Pick<ActionItem, "id" | "title" | "description" | "ticket">) => `Do this task from my Roshi workspace “${workspace.name}”.
+/** Has one action item done now. The agent says when it starts. Whether it's done is for you to say, so it asks before it tells Roshi. */
+export const delegatePrompt = (workspace: Workspace, item: Pick<ActionItem, "id" | "title" | "description" | "ticket">) => `Do this task from my Roshi workspace “${workspace.name}”.
 
 Task: ${item.title}${item.ticket ? `\nLinear ticket: ${item.ticket.name}, ${item.ticket.url}` : ""}${item.description ? `\n\n"""\n${item.description}\n"""` : ""}
+
+Before you start, mark it as in progress in Roshi:
+${ROSHI} tasks start ${item.id} --workspace ${workspace.id}
 
 When you think it's done, tell me what you did and ask me to confirm that the task is completed. Wait for my answer. If something is missing, keep working on it and ask me again.
 
 Once I've confirmed, and only then, mark it as done in Roshi:
 ${ROSHI} tasks done ${item.id} --workspace ${workspace.id}
 
-If you can't finish the task, tell me what stopped you and leave it open in Roshi.`;
+If you can't finish the task, tell me what stopped you and leave it in progress in Roshi.`;

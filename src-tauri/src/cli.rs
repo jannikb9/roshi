@@ -1,10 +1,10 @@
 //! `roshi routine next`, `roshi routine start`, `roshi routine done` and `roshi routine update`: how agents get routines, hand in
-//! what came out and change it later, and `roshi agent connected`: how one says that it does so on a schedule. `roshi tasks add` and
-//! `roshi tasks done` add one of the user's tasks and mark one as done. It's the
+//! what came out and change it later, and `roshi agent connected`: how one says that it does so on a schedule. `roshi tasks add`,
+//! `roshi tasks start` and `roshi tasks done` add one of the user's tasks and say how far one is. It's the
 //! app's own program, run with words after it, and it works on the same data whether the app is open
 //! or not.
 
-use crate::board::{now_ms, required, sql, Artifact, NewSuggestion, Result, Run, Store, Task};
+use crate::board::{now_ms, required, sql, Artifact, NewSuggestion, Progress, Result, Run, Store, Task};
 use crate::due::Next;
 use crate::workspace::{parse_run, run_name, FIRST};
 use rusqlite::OptionalExtension;
@@ -54,6 +54,9 @@ const USAGE: &str = "Roshi keeps a queue of routines. An agent asks for the one 
       Adds a task to the user's own, and prints its number. Put the title in quotes. The description is
       Markdown, as text or with - from standard input. The priority is urgent, high, medium, low or none.
 
+  roshi tasks start <task> [--workspace <number>]
+      Marks one of the user's own tasks as in progress, by its number. Do it before you work on one.
+
   roshi tasks done <task> [--workspace <number>]
       Marks one of the user's own tasks as done, by its number. Ask the user first whether it is.
 
@@ -80,7 +83,8 @@ pub fn run(args: &[String]) -> Option<i32> {
         ["routine", "done", rest @ ..] => finish(rest),
         ["routine", "update", rest @ ..] => update(rest),
         ["tasks" | "task", "add", rest @ ..] => add_task(rest),
-        ["tasks" | "task", "done", rest @ ..] => task_done(rest),
+        ["tasks" | "task", "start", rest @ ..] => task_progress("start", rest, mark_started),
+        ["tasks" | "task", "done", rest @ ..] => task_progress("done", rest, mark_done),
         ["agent", "connected", rest @ ..] => connected(rest),
         ["routine" | "tasks" | "task" | "agent", ..] => {
             eprintln!("{USAGE}");
@@ -399,16 +403,30 @@ fn add_task(words: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn task_done(words: &[&str]) -> Result<()> {
+/// `roshi tasks start` and `roshi tasks done`, which `mark` the task with the number that's given.
+fn task_progress(command: &str, words: &[&str], mark: fn(&Store, i64) -> Result<String>) -> Result<()> {
     let options = options(words, &[])?;
     options.only(&["--workspace"])?;
     let id = match options.rest.as_slice() {
         [id] => id.parse::<i64>().map_err(|_| format!("{id} isn't a task's number"))?,
-        [] => return Err("Say which task is done: roshi tasks done <task>".into()),
-        [_, word, ..] => return Err(format!("roshi tasks done takes no {word}. See roshi help.")),
+        [] => return Err(format!("Say which task: roshi tasks {command} <task>")),
+        [_, word, ..] => return Err(format!("roshi tasks {command} takes no {word}. See roshi help.")),
     };
-    println!("{}", mark_done(&Store::open(options.workspace()?)?, id)?);
+    println!("{}", mark(&Store::open(options.workspace()?)?, id)?);
     Ok(())
+}
+
+/// Marks an action item as in progress and says so. One that's done stays done: only the user opens it again.
+fn mark_started(store: &Store, id: i64) -> Result<String> {
+    let item = store.action_item(id)?;
+    if item.done_at.is_some() {
+        return Err(format!("“{}” is already done. The user can open it again in Roshi.", item.title));
+    }
+    if item.started_at.is_some() {
+        return Ok(format!("“{}” was already in progress.", item.title));
+    }
+    store.set_action_item_progress(id, Progress::InProgress)?;
+    Ok(format!("“{}” is in progress.", item.title))
 }
 
 /// Marks an action item as done and says so. One that is already keeps the time it was.
@@ -417,7 +435,7 @@ fn mark_done(store: &Store, id: i64) -> Result<String> {
     if item.done_at.is_some() {
         return Ok(format!("“{}” was already done.", item.title));
     }
-    store.set_action_item_done(id, true)?;
+    store.set_action_item_progress(id, Progress::Done)?;
     Ok(format!("“{}” is done.", item.title))
 }
 
@@ -531,17 +549,24 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_marks_a_task_as_done_once() {
+    fn an_agent_says_how_far_a_task_is() {
         let path = std::env::temp_dir().join(format!("roshi-todo-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let store = Store::open_at(&path).unwrap();
         let id = store.save_action_item(None, "Fix it", "", 0).unwrap().id;
+        assert_eq!(mark_started(&store, id).unwrap(), "“Fix it” is in progress.");
+        let started_at = store.action_item(id).unwrap().started_at;
+        assert!(started_at.is_some());
+        assert_eq!(mark_started(&store, id).unwrap(), "“Fix it” was already in progress.");
         assert_eq!(mark_done(&store, id).unwrap(), "“Fix it” is done.");
         let done_at = store.action_item(id).unwrap().done_at;
         assert!(done_at.is_some());
         assert_eq!(mark_done(&store, id).unwrap(), "“Fix it” was already done.");
         assert_eq!(store.action_item(id).unwrap().done_at, done_at);
-        assert!(mark_done(&store, 999).is_err());
+        // Nor does starting it again undo that.
+        assert!(mark_started(&store, id).is_err());
+        assert_eq!(store.action_item(id).unwrap().done_at, done_at);
+        assert!(mark_done(&store, 999).is_err() && mark_started(&store, 999).is_err());
         drop(store);
         let _ = std::fs::remove_file(&path);
     }
@@ -571,6 +596,8 @@ mod tests {
         assert_eq!(run(&args(&["tasks", "later"])), Some(2));
         assert_eq!(run(&args(&["tasks", "done"])), Some(1));
         assert_eq!(run(&args(&["tasks", "done", "x"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "start"])), Some(1));
+        assert_eq!(run(&args(&["tasks", "start", "x"])), Some(1));
         assert_eq!(run(&args(&["task", "add"])), Some(1));
         // Only routines are handed out.
         assert_eq!(run(&args(&["task", "next"])), Some(2));

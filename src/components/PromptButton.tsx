@@ -1,11 +1,11 @@
-import { Check, Play } from "lucide-react";
+import { Check, Play, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ComponentProps } from "react";
 import { useStore } from "../store";
 import type { Workspace } from "../types";
 import { Button, Tooltip } from "./ui";
 
 /** Has an agent do something now. Roshi can't start one, so it copies what to tell it. */
-export function PromptButton({ action, title, hint, prompt, ...props }: { action: string; title: string; hint: string; prompt: (workspace: Workspace) => string } & ComponentProps<typeof Button>) {
+export function PromptButton({ action, icon: Icon = Play, title, hint, prompt, ...props }: { action: string; icon?: LucideIcon; title: string; hint: string; prompt: (workspace: Workspace) => string } & ComponentProps<typeof Button>) {
   const workspace = useStore((s) => s.workspaces.find((w) => w.id === s.workspace));
   const set = useStore((s) => s.set);
   const [copied, setCopied] = useState(false);
@@ -23,7 +23,7 @@ export function PromptButton({ action, title, hint, prompt, ...props }: { action
   return (
     <Tooltip label={hint}>
       <Button aria-label={`${action} “${title}”`} onClick={() => void copy()} {...props}>
-        {copied ? <Check className="size-3.5" /> : <Play className="size-3.5" />}
+        {copied ? <Check className="size-3.5" /> : <Icon className="size-3.5" />}
         <span aria-live="polite">{copied ? "Copied" : action}</span>
       </Button>
     </Tooltip>

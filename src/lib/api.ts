@@ -2,7 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Channel, convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, AvailableUpdate, DownloadProgress, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Workspace } from "../types";
+import type { ActionItem, Area, AvailableUpdate, DownloadProgress, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Progress, Workspace } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -186,19 +186,21 @@ export const api = {
   saveActionItem: async (id: string | null, { title, description, priority }: Omit<Suggestion, "id">): Promise<ActionItem> =>
     isTauri
       ? toActionItem(await invoke("save_action_item", { id: num(id), title, description, priority }))
-      : { id: mockId(id), suggestionId: null, title, description, priority, createdAt: Date.now(), doneAt: null, ticket: null, labels: [] },
+      : { id: mockId(id), suggestionId: null, title, description, priority, createdAt: Date.now(), startedAt: null, doneAt: null, ticket: null, labels: [] },
 
   /** Makes an action item of a suggestion, which can be done once. */
   addSuggestion: async (suggestion: Suggestion): Promise<ActionItem> =>
     isTauri
       ? toActionItem(await invoke("add_suggestion", { id: num(suggestion.id) }))
-      : { ...suggestion, id: mockId(null), suggestionId: suggestion.id, createdAt: Date.now(), doneAt: null, ticket: null, labels: [] },
+      : { ...suggestion, id: mockId(null), suggestionId: suggestion.id, createdAt: Date.now(), startedAt: null, doneAt: null, ticket: null, labels: [] },
 
   setActionItemLabels: async (id: string, labels: Label[]): Promise<void> => {
     if (isTauri) await invoke("set_action_item_labels", { id: num(id), labels });
   },
 
-  setActionItemDone: async (id: string, done: boolean): Promise<void> => (isTauri ? invoke("set_action_item_done", { id: num(id), done }) : undefined),
+  setActionItemProgress: async (id: string, progress: Progress): Promise<void> => {
+    if (isTauri) await invoke("set_action_item_progress", { id: num(id), progress });
+  },
 
   /** What it was made from stays a suggestion. */
   deleteActionItem: async (id: string): Promise<void> => (isTauri ? invoke("delete_action_item", { id: num(id) }) : undefined),
