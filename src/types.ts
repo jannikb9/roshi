@@ -242,10 +242,6 @@ export interface Due {
   /** Those with a schedule. The due ones come first, and all of them by their time. */
   scheduled: ScheduledTask[];
   order: DueOrder;
-  /** How many of `tasks` are due: as many as more runs may be open. The others wait. */
-  slots: number;
-  /** The runs in progress and those to review, without those of tasks with a schedule. */
-  open: number;
   /** Those with no schedule and no open run, the next first. */
   tasks: DueTask[];
 }

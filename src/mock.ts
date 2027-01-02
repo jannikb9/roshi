@@ -206,8 +206,7 @@ export function due({ tasks, runs, actionItems }: { tasks: Task[]; runs: Run[]; 
     all.splice(all.indexOf(first), 1);
     all.unshift({ ...first, due: { ...first.due, explores: true } });
   }
-  const open = queued.filter(isOpen).length;
-  return { scheduled, order, slots: Math.max(0, Math.min(settings.runLimit - open, all.length)), open, tasks: all.map((one) => one.due) };
+  return { scheduled, order, tasks: all.map((one) => one.due) };
 }
 
 export function arrangeDue(ids: string[]) {

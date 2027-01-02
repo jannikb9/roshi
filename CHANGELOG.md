@@ -12,6 +12,7 @@ installed version when it offers an update, and the release's page on GitHub sho
 - **No Linear, no reminder**: dismiss the line below a task that offers to connect Linear, for each workspace. Settings still has it.
 - **A quieter card**: editing a routine on the board no longer offers a message for the next run below its description. It's in the routine's menu.
 - **A routine's place in the queue**: its card on the board shows it as a stack, with a layer for each place. Point at it to see the number.
+- **A simpler queue**: it's the order your routines run in, and no longer counts open runs or splits the list by them. The limit is in Settings.
 - **A switch to enable a routine**: it's at the top of the routine's menu on the board, where Disable was further down.
 - **Deleting asks in a dialog**: it names what you're about to delete and says what goes with it, everywhere in the app.
 - **No more leftovers**: a routine with a long description no longer leaves part of its card on the board after you've edited it.
