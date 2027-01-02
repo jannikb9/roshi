@@ -11,7 +11,8 @@ export function NextMessage({ task, className }: { task: Task; className?: strin
   const [writing, setWriting] = useState(false);
   const text = "text-[13px] leading-5 text-fg-muted";
   // Long ones scroll, and it's as large while it's written, so that what's below stays under the pointer.
-  const box = "max-h-40 w-full overflow-y-auto rounded-lg border bg-bg px-3 py-2 text-left";
+  // The scrollbar has its place on the right from the start, or lines would break elsewhere once it's there.
+  const box = "max-h-40 w-full overflow-x-hidden overflow-y-scroll rounded-lg border bg-bg py-2 pr-0.5 pl-3 text-left";
   return (
     <section aria-label="Message for the next run" className={className}>
       <h3 className="mb-1.5 text-[12px] font-semibold text-fg-muted">Message for the next run</h3>

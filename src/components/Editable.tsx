@@ -84,6 +84,7 @@ export function Editable({
             save();
             leave(to);
           }}
+          className="grows"
         />
       </div>
     );

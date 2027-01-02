@@ -331,6 +331,12 @@
     align-items: stretch !important;
     font-family: inherit;
     line-height: inherit;
+    /* Lines wrap, so there's nothing to scroll to. */
+    overflow-x: hidden;
+  }
+  /* As tall as its text, it never scrolls itself. If it could, WebKit would put scrollbars in it and take them away as you type, and it would jump. */
+  &.grows .cm-editor .cm-scroller {
+    overflow: visible;
   }
   .cm-editor .cm-content {
     padding: 0;
