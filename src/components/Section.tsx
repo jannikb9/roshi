@@ -23,7 +23,6 @@ export function Section({
   color,
   count,
   empty,
-  unread,
   active,
   collapsed,
   onToggle,
@@ -39,7 +38,6 @@ export function Section({
   color: Color;
   count: number;
   empty: boolean;
-  unread: boolean;
   /** The one in focus on the board. */
   active?: boolean;
   collapsed: boolean;
@@ -82,7 +80,6 @@ export function Section({
         >
           <ChevronRight size={12} className={cn("-ml-0.5 shrink-0 text-fg-subtle transition-transform", !folded && "rotate-90", empty && "opacity-40")} />
           {label}
-          {unread && collapsed && <span className="size-1.5 shrink-0 rounded-full bg-news" />}
         </button>
         <span className="tabular min-w-6 shrink-0 text-right text-[11.5px] text-fg-subtle group-hover/section:hidden">{count}</span>
         <span className="hidden shrink-0 items-center group-hover/section:flex">

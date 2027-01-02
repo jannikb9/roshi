@@ -1,15 +1,15 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Bot, CircleCheck, CircleDashed, CirclePause, Clock, Keyboard, LoaderCircle, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
+import { Bot, CircleDashed, Keyboard, Plus, Scan, Search, SlidersHorizontal } from "lucide-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { focusedSpace, hasAgents, MAX_RUNNING, useStore } from "../store";
+import { focusedSpace, useStore } from "../store";
 import { isTauri } from "../lib/api";
 import type { Space, Task } from "../types";
 import { CreateMenu, useCreateOnRightClick } from "./CreateMenu";
 import { Nav, Scopes } from "./Nav";
 import { Section, SectionLine, type SectionSlot } from "./Section";
 import { WorkspaceMenu } from "./WorkspaceMenu";
-import { CheckBox, RunnerIcon, runnerName, GroupIcon, IconButton, Tooltip, TooltipLine } from "./ui";
+import { CheckBox, GroupIcon, IconButton, Tooltip, TooltipLine } from "./ui";
 
 /** Drawn in a plain browser only: in the app, macOS puts the real ones here. */
 function TrafficLights() {
@@ -31,7 +31,6 @@ function TrafficLights() {
 export function Sidebar() {
   const view = useStore((s) => s.view);
   const spaces = useStore((s) => s.spaces);
-  const tasks = useStore((s) => s.tasks);
   const set = useStore((s) => s.set);
   const rightClick = useCreateOnRightClick();
   const moveSpace = useStore((s) => s.moveSpace);
@@ -51,7 +50,6 @@ export function Sidebar() {
     const next = sections[sections.findIndex((el) => el.dataset.space === id) + 1]?.dataset.space ?? null;
     return before === id || before === next ? null : { before };
   };
-  const running = tasks.filter((t) => t.status === "running");
 
   return (
     <aside className="sidebar-surface flex h-full w-[272px] shrink-0 flex-col border-r border-border-subtle">
@@ -103,23 +101,6 @@ export function Sidebar() {
           {rightClick.menu}
         </>
       )}
-      {/* Who does the work: sessions on the subscription, and Haiku over the API for the simple tasks. */}
-      {hasAgents && (
-        <div className="border-t border-border px-3.5 py-2.5 text-[11.5px] text-fg-subtle">
-          <div className="flex items-center gap-2">
-            <RunnerIcon runner="claude" />
-            <span className="text-[12.5px] text-fg-muted">Claude Code</span>
-            <span className="tabular ml-auto">
-              {running.filter((t) => t.runner === "claude").length} of {MAX_RUNNING} sessions
-            </span>
-          </div>
-          <div className="mt-1.5 flex items-center gap-2">
-            <RunnerIcon runner="haiku" />
-            <span className="text-[12.5px] text-fg-muted">Haiku</span>
-            <span className="ml-auto">API · simple routines, merging</span>
-          </div>
-        </div>
-      )}
     </aside>
   );
 }
@@ -127,14 +108,11 @@ export function Sidebar() {
 /** Which problem spaces the sidebar lists: a checkbox for each. The board shows them all either way. */
 function SectionsMenu() {
   const spaces = useStore((s) => s.spaces);
-  const areas = useStore((s) => s.areas);
   const tasks = useStore((s) => s.tasks);
-  const items = useStore((s) => s.items);
   const hidden = useStore((s) => s.hiddenSections);
   const toggleSection = useStore((s) => s.toggleSection);
   const showAll = useStore((s) => s.showAllSections);
   const hiddenCount = spaces.filter((space) => hidden[space.id]).length;
-  const spaceOf = (areaId: string) => areas.find((a) => a.id === areaId)?.spaceId;
   return (
     <Popover.Root>
       <Tooltip label={hiddenCount ? `Hiding ${hiddenCount} ${hiddenCount === 1 ? "section" : "sections"}` : "Sections"}>
@@ -164,7 +142,6 @@ function SectionsMenu() {
             >
               <CheckBox checked={!hidden[space.id]} />
               {space.name}
-              {items.some((i) => i.unread && i.state === "open" && spaceOf(i.areaId) === space.id) && <span className="size-1.5 rounded-full bg-news" />}
               <span className="tabular ml-auto text-[11.5px] text-fg-subtle">{tasks.filter((t) => t.spaceId === space.id).length}</span>
             </button>
           ))}
@@ -184,7 +161,6 @@ function SectionsMenu() {
 function SpaceSection({ space, index, filter, ...dragging }: { space: Space; index: number; filter: string } & Pick<ComponentProps<typeof Section>, "drag" | "dropBefore">) {
   const areas = useStore((s) => s.areas);
   const tasks = useStore((s) => s.tasks);
-  const items = useStore((s) => s.items);
   const active = useStore((s) => focusedSpace(s) === space.id);
   const focusSpace = useStore((s) => s.focusSpace);
   const [collapsed, setCollapsed] = useState(false);
@@ -192,7 +168,6 @@ function SpaceSection({ space, index, filter, ...dragging }: { space: Space; ind
   const listed = tasks.filter((t) => t.spaceId === space.id && (!filter || t.title.toLowerCase().includes(filter)));
   const ungrouped = listed.filter((t) => !t.areaId);
   const createTask = useStore((s) => s.createTask);
-  const unread = items.some((i) => i.unread && i.state === "open" && mine.some((a) => a.id === i.areaId));
 
   return (
     <Section
@@ -201,7 +176,6 @@ function SpaceSection({ space, index, filter, ...dragging }: { space: Space; ind
       color={space.color}
       count={listed.length}
       empty={listed.length === 0 && (!!filter || mine.length === 0)}
-      unread={unread}
       active={active}
       collapsed={collapsed}
       onToggle={() => setCollapsed(!collapsed)}
@@ -257,57 +231,19 @@ function SmallButton({ label, onClick, children }: { label: string; onClick: () 
   );
 }
 
-/** A task, as Piccolo lists a pull request: its state, its title, and a line of what it's at. */
+/** A task, as Piccolo lists a pull request. */
 function TaskRow({ task }: { task: Task }) {
-  const holding = useStore((s) => s.holding);
-  const found = useStore((s) => s.items.filter((i) => i.taskId === task.id && i.state === "open").length);
-  const unread = useStore((s) => s.items.some((i) => i.taskId === task.id && i.state === "open" && i.unread));
-  const selected = useStore((s) => s.focus.type === "item" && s.items.find((i) => i.id === (s.focus as { id: string }).id)?.taskId === task.id);
-  const focusTask = useStore((s) => s.focusTask);
   const edit = useStore((s) => s.edit);
-  const held = task.status === "queued" && holding;
 
   return (
     <button
       type="button"
-      onClick={() => (task.status === "new" ? edit({ type: "task", id: task.id, field: "title" }) : focusTask(task.id))}
-      className={cn(
-        "relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left",
-        selected ? "bg-bg-active ring-1 ring-border ring-inset" : "hover:bg-bg-hover",
-        (task.status === "queued" || task.disabled) && !selected && "opacity-70",
-      )}
+      onClick={() => edit({ type: "task", id: task.id, field: "title" })}
+      className={cn("relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left hover:bg-bg-hover", task.disabled && "opacity-70")}
     >
-      <span className="absolute top-2.5 left-2">
-        {task.status === "new" && <CircleDashed size={14} className="text-fg-faint" />}
-        {task.status === "running" && <LoaderCircle size={14} className="animate-spin text-accent" />}
-        {task.status === "done" && <CircleCheck size={14} className="text-add" />}
-        {task.status === "queued" && (held ? <CirclePause size={14} className="text-warn" /> : <Clock size={14} className="text-fg-faint" />)}
-      </span>
-      <span className={cn("line-clamp-2 text-[13px] leading-[18px]", task.agentPrompt && unread ? "pr-8" : "pr-4", unread ? "font-semibold text-fg" : "text-fg-muted")}>{task.title}</span>
-      {task.runner && (
-        <span className="flex items-center gap-1.5 text-[11.5px] text-fg-faint">
-          <RunnerIcon runner={task.runner} className="size-3" />
-          <span className="tabular truncate">
-            {task.status === "queued"
-              ? held
-                ? "Held, the board is full"
-                : `Waiting · ${runnerName[task.runner]}`
-              : `${task.done}${task.status === "running" ? `/${task.total}` : ""} ${task.unit}`}
-          </span>
-          {found > 0 && (
-            <Tooltip label={`${found} unresolved on the board`}>
-              <span className="tabular ml-auto shrink-0">{found} unresolved</span>
-            </Tooltip>
-          )}
-        </span>
-      )}
-      {task.status === "running" && (
-        <span className="block h-0.5 overflow-hidden rounded-full bg-bg-active">
-          <span className="block h-full bg-accent transition-[width] duration-700" style={{ width: `${(task.done / task.total) * 100}%` }} />
-        </span>
-      )}
-      {task.agentPrompt && <Bot role="img" aria-label="Has instructions" className={cn("absolute top-2.5 size-3.5 text-fg-subtle", unread ? "right-5" : "right-2")} />}
-      {unread && <span className="absolute top-3 right-2 size-1.5 rounded-full bg-news" aria-label="Reported something new" />}
+      <CircleDashed size={14} className="absolute top-2.5 left-2 text-fg-faint" />
+      <span className="line-clamp-2 pr-4 text-[13px] leading-[18px] text-fg-muted">{task.title}</span>
+      {task.agentPrompt && <Bot role="img" aria-label="Has instructions" className="absolute top-2.5 right-2 size-3.5 text-fg-subtle" />}
     </button>
   );
 }

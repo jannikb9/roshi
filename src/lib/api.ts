@@ -2,7 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Channel, convertFileSrc, invoke as invokeAny } from "@tauri-apps/api/core";
 import { asColor, asIcon } from "../looks";
 import * as mock from "../mock";
-import type { ActionItem, Area, AvailableUpdate, DownloadProgress, Item, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Status, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Priority, Progress, Workspace } from "../types";
+import type { ActionItem, Area, AvailableUpdate, DownloadProgress, Label, Due, DueOrder, DueTask, PickedBoard, Replacement, Revision, Run, Schedule, ScheduledTask, Settings, Space, Status, Suggestion, Task, LinearConnection, LinearLocked, Note, Position, Priority, Progress, Workspace } from "../types";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -35,11 +35,6 @@ const toTask = (row: Rows["tasks"][number]): Task => ({
   schedule: row.schedule,
   disabled: row.disabled,
   noSuggestions: row.noSuggestions,
-  status: "new",
-  done: 0,
-  total: 0,
-  unit: "",
-  emits: [],
 });
 
 const toRun = (row: Rows["runs"][number]): Run => ({
@@ -87,9 +82,6 @@ export interface Board {
   settings: Settings;
 }
 
-/** A board with the sample's problems and findings, which the app has none of. */
-export type Sample = Board & { items: Item[] };
-
 /**
  * Backend commands. In a plain browser (UI development) they work on sample data, which lasts until
  * the page reloads. Saving with an `id` of `null` creates.
@@ -108,7 +100,7 @@ export const api = {
   deleteWorkspace: async (id: string): Promise<void> => (isTauri ? invoke("delete_workspace", { id: num(id) }) : mock.deleteWorkspace(id)),
 
   /** Reads another workspace's board. From then on, all of this is about that one. */
-  openWorkspace: async (id: string, sample: Sample): Promise<Sample> => {
+  openWorkspace: async (id: string, sample: Board): Promise<Board> => {
     if (!isTauri) {
       const board = mock.openWorkspace(workspace, id, sample);
       workspace = id;
@@ -116,7 +108,7 @@ export const api = {
     }
     const board = await api.loadBoard(id);
     workspace = id;
-    return { ...board, items: [] };
+    return board;
   },
 
   loadBoard: async (of = workspace): Promise<Board> => {
@@ -160,7 +152,7 @@ export const api = {
   saveTask: async (id: string | null, { spaceId, areaId, title, notes = "", agentPrompt = "", schedule, disabled, noSuggestions }: Pick<Task, "spaceId" | "areaId" | "title" | "notes" | "agentPrompt" | "schedule" | "disabled" | "noSuggestions">): Promise<Task> =>
     isTauri
       ? toTask(await invoke("save_task", { id: num(id), spaceId: num(spaceId), groupId: num(areaId), title, notes, agentPrompt }))
-      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, message: "", schedule, disabled, noSuggestions, status: "new", done: 0, total: 0, unit: "", emits: [] },
+      : { id: mockId(id), spaceId, areaId, title, notes, agentPrompt, message: "", schedule, disabled, noSuggestions },
 
   /** What to tell its next run. Saving a task leaves it, as a run may have taken it meanwhile. */
   setTaskMessage: async (id: string, message: string): Promise<void> => {

@@ -2,12 +2,10 @@ import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ActionItems } from "./components/ActionItems";
-import { AgentLog } from "./components/AgentLog";
 import { Board } from "./components/Board";
 import { ConnectAgentDialog } from "./components/ConnectAgent";
 import { AgentPromptDialog, DeleteDialog, ShortcutsDialog } from "./components/Dialogs";
 import { DueTasks } from "./components/DueTasks";
-import { Inspector } from "./components/Inspector";
 import { Revisions } from "./components/Revisions";
 import { RunHistory } from "./components/RunHistory";
 import { ScheduleDialog } from "./components/Schedule";
@@ -16,22 +14,16 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { isTauri } from "./lib/api";
-import { hasAgents, useStore } from "./store";
-
-/** How often the sample agents make progress. */
-const TICK_MS = 2000;
+import { useStore } from "./store";
 
 export default function App() {
   useEffect(() => void useStore.getState().load(), []);
-  useAgents();
   useAgentChanges();
   useDue();
   useShortcuts();
   const view = useStore((s) => s.view);
   const workspace = useStore((s) => s.workspace);
   const switching = useStore((s) => s.switching);
-  const logOpen = useStore((s) => s.logOpen);
-  const item = useStore((s) => (s.focus.type === "item" ? s.items.find((i) => i.id === (s.focus as { id: string }).id) : undefined));
   return (
     <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={200}>
       {/* Another workspace starts afresh: its problem spaces can have the same ids. */}
@@ -41,14 +33,8 @@ export default function App() {
           {/* It stays there under the other views, so that it's still where you left it. */}
           <div inert={view !== "board"} className="flex min-h-0 flex-1 flex-col">
             <TopBar />
-            <div className="flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div className="min-h-0 flex-1">
-                  <Board />
-                </div>
-                {logOpen && <AgentLog />}
-              </div>
-              {item && <Inspector item={item} />}
+            <div className="min-h-0 flex-1">
+              <Board />
             </div>
           </div>
           {view !== "board" && <div className="absolute inset-0 z-10 flex flex-col bg-bg">{view === "due" ? <DueTasks /> : <ActionItems />}</div>}
@@ -65,15 +51,6 @@ export default function App() {
       <DeleteDialog />
     </TooltipPrimitive.Provider>
   );
-}
-
-/** Stands in for the agents in the browser's sample. */
-function useAgents() {
-  useEffect(() => {
-    if (!hasAgents) return;
-    const timer = setInterval(() => useStore.getState().tick(), TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
 }
 
 /** Keeps what's due up to date: the sidebar and the cards on the board tell it too. */
@@ -147,28 +124,15 @@ function useShortcuts() {
         if (e.key === "Escape") e.target.blur();
         return;
       }
-      const focused = s.focus.type === "item" ? s.focus.id : null;
-      const toggle = (kind: "problem" | "finding") => s.set({ filter: s.filter === kind ? "all" : kind });
-      // What only the board has.
-      const board: Record<string, () => void> = {
-        j: () => s.stepItem(1),
-        k: () => s.stepItem(-1),
-        n: s.nextUnread,
-        e: () => focused && s.settle(focused, "resolved"),
-        d: () => focused && s.settle(focused, "dismissed"),
-        p: () => toggle("problem"),
-        f: () => toggle("finding"),
-        v: () => s.set({ showResolved: !s.showResolved }),
-        l: () => hasAgents && s.set({ logOpen: !s.logOpen }),
-      };
-      const list: typeof board = {
+      // What only the other views have.
+      const list: Record<string, () => void> = {
         j: () => stepRow(1),
         k: () => stepRow(-1),
         // The queue takes it back if what's open isn't a report.
         f: () => s.view === "due" && s.set({ reading: !s.reading }),
       };
-      const actions: typeof board = {
-        ...(s.view === "board" ? board : list),
+      const actions: typeof list = {
+        ...(s.view !== "board" && list),
         "]": () => s.stepSpace(1),
         "[": () => s.stepSpace(-1),
         "0": s.focusBoard,

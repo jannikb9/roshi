@@ -1,13 +1,5 @@
 import type { Color, IconName } from "./looks";
 
-/** What an agent reports. Roshi shows both, and neither says what to do about it. */
-export type Kind = "problem" | "finding";
-
-/** Who runs a task: a Claude Code session (the subscription), or Haiku over the API for simple ones. */
-export type Runner = "claude" | "haiku";
-
-export type Severity = "high" | "medium" | "low";
-
 /** A board of its own, with its tasks, runs, action items, limits and agent. Nothing in one refers to another. */
 export interface Workspace {
   id: string;
@@ -62,14 +54,6 @@ export interface Area {
   color: Color;
 }
 
-/** Something a running task reports once it has done `at` units: a new item, or one more sighting of a known one. */
-export interface Emit {
-  at: number;
-  item?: Omit<Item, "id" | "areaId" | "taskId" | "state" | "unread" | "at" | "thread">;
-  /** The item this is another sighting of: Haiku merges it instead of adding a card. */
-  bump?: string;
-}
-
 /**
  * What the app calls a routine: agents do it again and again. What the app calls a task is an
  * `ActionItem`. Here, in the database and in exported boards they keep the names they had first.
@@ -92,15 +76,6 @@ export interface Task {
   disabled: boolean;
   /** Whether you don't want its runs to suggest tasks. */
   noSuggestions: boolean;
-  /** Who runs it. Only sample tasks have one: how tasks run isn't decided yet. */
-  runner?: Runner;
-  /** `new` is all a task you create can be so far; the others are the sample's. */
-  status: "new" | "queued" | "running" | "done";
-  done: number;
-  total: number;
-  /** What `done` and `total` count: "sessions", "charts", "flows". */
-  unit: string;
-  emits: Emit[];
 }
 
 /** Times of its own that a task is due at, on this Mac's clock. */
@@ -210,51 +185,6 @@ export interface LinearLocked {
   locked: true;
 }
 
-export interface Evidence {
-  kind: "session" | "chart" | "step" | "quote";
-  label: string;
-  detail?: string;
-  /** A chart's bars, and the one the item is about. */
-  bars?: number[];
-  highlight?: number;
-}
-
-export interface Message {
-  from: "you" | "agent";
-  text: string;
-  at: number;
-}
-
-export interface Item {
-  id: string;
-  kind: Kind;
-  areaId: string;
-  taskId: string;
-  title: string;
-  /** What was observed, in the agent's words. */
-  body: string;
-  severity?: Severity;
-  /** A finding's headline number. */
-  stat?: { value: string; label: string };
-  /** How often it was seen, and out of what: 9 "of 31 sessions". */
-  seen: number;
-  of?: string;
-  evidence: Evidence[];
-  state: "open" | "resolved" | "dismissed";
-  unread: boolean;
-  at: number;
-  thread: Message[];
-}
-
-export interface LogEntry {
-  id: number;
-  at: number;
-  who: Runner | "roshi";
-  session?: string;
-  command: string;
-  note?: string;
-}
-
 /** What is being written on the board, in place. `fresh` is one just created, whose name is there to be typed over. */
 export type Editing = { id: string; fresh?: boolean } & (
   | { type: "space"; field: "name" | "question" }
@@ -263,7 +193,7 @@ export type Editing = { id: string; fresh?: boolean } & (
   | { type: "task"; field: "title" | "notes" | "message" }
 );
 
-export type Focus = { type: "board" } | { type: "space"; id: string } | { type: "item"; id: string };
+export type Focus = { type: "board" } | { type: "space"; id: string };
 
 /** What fills the window: where work is defined, where it's run and reviewed, and what came of it. */
 export type View = "board" | "due" | "actions";

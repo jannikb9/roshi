@@ -4,7 +4,7 @@ import { Check, ChevronDown } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { icons } from "../looks";
-import type { Area, Runner } from "../types";
+import type { Area } from "../types";
 
 export function Tooltip({ label, children, side = "bottom" }: { label: ReactNode; children: ReactNode; side?: "top" | "bottom" | "left" | "right" }) {
   return (
@@ -129,41 +129,11 @@ export function GroupIcon({ group, className = "size-3.5" }: { group: Pick<Area,
   return <Icon data-look={group.color} className={cn("shrink-0 text-look", className)} />;
 }
 
-/** Claude's spark, as Piccolo draws agents. */
-export function RunnerIcon({ runner, className }: { runner: Runner; className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" className={cn("size-3.5 shrink-0", runner === "claude" ? "text-[#d97757]" : "text-fg-subtle", className)} aria-hidden>
-      {[0, 30, 60, 90, 120, 150].map((angle) => (
-        <line key={angle} x1="8" y1="1.5" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" transform={`rotate(${angle} 8 8)`} />
-      ))}
-    </svg>
-  );
-}
-
 /** Linear's logo. */
 export function LinearIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" className={cn("size-3.5 shrink-0", className)} aria-hidden>
       <path d="M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z" />
     </svg>
-  );
-}
-
-export const runnerName: Record<Runner, string> = { claude: "Claude Code", haiku: "Haiku" };
-
-/** Text with `code` spans, as agents write it. */
-export function Prose({ text }: { text: string }) {
-  return (
-    <>
-      {text.split("`").map((part, i) =>
-        i % 2 ? (
-          <code key={i} className="rounded-[5px] bg-bg-active px-1 py-px font-mono text-[85%]">
-            {part}
-          </code>
-        ) : (
-          part
-        ),
-      )}
-    </>
   );
 }

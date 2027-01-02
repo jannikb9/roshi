@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { hasAgents, useStore } from "../store";
+import { useStore } from "../store";
 import type { Task } from "../types";
 import { MarkdownField } from "./MarkdownField";
 import { Button, Kbd } from "./ui";
@@ -97,41 +97,14 @@ const move: [string[], string][] = [
   [["⌘", ","], "Settings"],
 ];
 
-/** In the sample, where there are problems and findings to act on. */
-const shortcuts: typeof create[] = [
-  [
-    "Move",
-    [
-      [["J", "K"], "Next or previous problem or finding, or in a list"],
-      [["N"], "Next new one"],
-      ...move,
-    ],
-  ],
-  [
-    "Decide",
-    [
-      [["E"], "Resolve"],
-      [["D"], "Dismiss"],
-    ],
-  ],
-  [
-    "Show",
-    [
-      [["P"], "Only problems"],
-      [["F"], "Only findings"],
-      [["V"], "Resolved and dismissed"],
-      [["L"], "Agent log"],
-    ],
-  ],
-  create,
-];
+const shortcuts: typeof create[] = [["Move", [...move, [["J", "K"], "Next or previous in a list"]]], create];
 
 export function ShortcutsDialog() {
   const open = useStore((s) => s.shortcutsOpen);
   const set = useStore((s) => s.set);
   return (
     <Sheet open={open} onClose={() => set({ shortcutsOpen: false })} title="Keyboard shortcuts" className="w-[420px]">
-      {(hasAgents ? shortcuts : [["Move", [...move, [["J", "K"], "Next or previous in a list"]]], create] as typeof shortcuts).map(([group, rows]) => (
+      {shortcuts.map(([group, rows]) => (
         <div key={group} className="mt-4">
           <div className="mb-1 text-[11px] font-semibold tracking-wide text-fg-faint uppercase">{group}</div>
           {rows.map(([keys, what]) => (

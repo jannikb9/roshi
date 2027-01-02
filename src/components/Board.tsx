@@ -1,18 +1,17 @@
-import { ChevronRight, CirclePause, Clock, LayersPlus, ListPlus, LoaderCircle, Maximize, Minus, Plus } from "lucide-react";
+import { ChevronRight, LayersPlus, ListPlus, Maximize, Minus, Plus } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { boardPoint, pushes, spaceBoxes, under, type Box } from "../lib/layout";
 import { movedBy, startMove } from "../lib/move";
 import { cn, plural } from "../lib/utils";
-import { focusedSpace, laneItems, useStore, type Slot } from "../store";
+import { focusedSpace, useStore, type Slot } from "../store";
 import type { Area, Note as NoteType, Space } from "../types";
-import { Card } from "./Card";
 import { useCreateOnRightClick } from "./CreateMenu";
 import { Editable } from "./Editable";
 import { BoardMenu, DeleteItem, LookPicker, MenuLine } from "./LookMenu";
 import { firstLine, Markdown } from "./Markdown";
 import { Note } from "./Note";
 import { Column, NoGroupStrip, TaskCard } from "./TaskCard";
-import { Button, GroupIcon, IconButton, RunnerIcon, runnerName, Tooltip } from "./ui";
+import { Button, GroupIcon, IconButton, Tooltip } from "./ui";
 import { Ghost, useDrag } from "./useDrag";
 import { SpaceDot } from "./ViewHeader";
 
@@ -126,9 +125,9 @@ function usePushes(spaces: Space[]) {
 }
 
 /**
- * An endless canvas, as in Figma: every problem space is a section on it, as large as what was
- * found there. Scroll pans, pinch or ⌘-scroll zooms, dragging the background pans. Focusing a
- * space or an item (by click or shortcut) flies there. Problem spaces are laid out in rows until one
+ * An endless canvas, as in Figma: every problem space is a section on it, as large as the tasks in
+ * it. Scroll pans, pinch or ⌘-scroll zooms, dragging the background pans. Focusing a space (by
+ * click or shortcut) flies there. Problem spaces are laid out in rows until one
  * or a note is put somewhere; from then on each stays where it is. Notes float over them.
  */
 export function Board() {
@@ -165,7 +164,7 @@ export function Board() {
     fly({ k, x: vp.clientWidth / 2 - (left + width / 2) * k, y: vp.clientHeight / 2 - (top + height / 2) * k });
   }, [fly]);
 
-  // Fly again when the viewport changes size (the window, the inspector, the log) or fonts arrive.
+  // Fly again when the viewport changes size (the window) or fonts arrive.
   const [resized, setResized] = useState(0);
   useEffect(() => {
     const again = () => setResized((n) => n + 1);
@@ -177,11 +176,7 @@ export function Board() {
 
   const focusId = focus.type === "board" ? null : focus.id;
   useEffect(() => {
-    // The inspector opens and closes in the same commit, so the viewport already has its new width.
-    if (focus.type === "item") {
-      const card = document.getElementById(`item-${focusId}`);
-      if (card) flyTo([card], 1, 80);
-    } else if (focus.type === "space") {
+    if (focus.type === "space") {
       const section = document.getElementById(`space-${focusId}`);
       if (section) flyTo([section], 1, 64);
     } else {
@@ -321,7 +316,6 @@ export function Board() {
 /** A problem space: a labelled frame with its tasks in no group, then a lane per area. Kept as it is while the board moves. */
 const Section = memo(function Section({ space, push, dimmed }: { space: Space; push: number; dimmed: boolean }) {
   const areas = useStore((s) => s.areas);
-  const items = useStore((s) => s.items);
   const tasks = useStore((s) => s.tasks);
   const focused = useStore((s) => s.focus.type === "space" && s.focus.id === space.id);
   const createTask = useStore((s) => s.createTask);
@@ -330,8 +324,6 @@ const Section = memo(function Section({ space, push, dimmed }: { space: Space; p
   const mine = tasks.filter((t) => t.spaceId === space.id);
   const ungrouped = mine.filter((t) => !t.areaId);
   const lanes = areas.filter((a) => a.spaceId === space.id);
-  const open = items.filter((i) => i.state === "open" && lanes.some((a) => a.id === i.areaId));
-  const problems = open.filter((i) => i.kind === "problem").length;
 
   return (
     <section
@@ -348,7 +340,7 @@ const Section = memo(function Section({ space, push, dimmed }: { space: Space; p
       style={{ ...(space.x !== null && { left: space.x, top: space.y! + push }), ...movedBy(moving) }}
     >
       <SpaceLabel space={space} focused={focused} groups={lanes.length} tasks={mine.length}>
-        {open.length === 0 ? plural(mine.length, "routine") : `${plural(problems, "problem")} · ${plural(open.length - problems, "finding")}`}
+        {plural(mine.length, "routine")}
       </SpaceLabel>
       <Description space={space} />
       {/* The columns are all as tall as the longest, so a task can be dropped anywhere below a short one. */}
@@ -570,13 +562,9 @@ function slotAt(x: number, y: number, area: Area): Slot | null {
   return { spaceId, before: lanes[at]?.dataset.area ?? null };
 }
 
-/** An area's column: its unresolved cards, then what agents are doing there now. */
+/** An area's column, with its tasks. */
 function Lane({ area }: { area: Area }) {
-  const items = useStore((s) => s.items);
   const tasks = useStore((s) => s.tasks);
-  const filter = useStore((s) => s.filter);
-  const showResolved = useStore((s) => s.showResolved);
-  const holding = useStore((s) => s.holding);
   const set = useStore((s) => s.set);
   const edit = useStore((s) => s.edit);
   const update = useStore((s) => s.updateArea);
@@ -590,12 +578,7 @@ function Lane({ area }: { area: Area }) {
     drop: (to) => void move(area.id, to),
   });
   const editing = useStore((s) => (s.editing?.type === "area" && s.editing.id === area.id ? s.editing : null));
-  const shown = laneItems(items, area.id, filter, showResolved);
-  const settled = items.filter((i) => i.areaId === area.id && i.state !== "open").length;
   const mine = tasks.filter((t) => t.areaId === area.id);
-  const created = mine.filter((t) => t.status === "new");
-  const running = mine.filter((t) => t.status === "running");
-  const queued = mine.filter((t) => t.status === "queued").length;
 
   return (
     <Column id={`area-${area.id}`} spaceId={area.spaceId} areaId={area.id} faded={!!ghost}>
@@ -647,37 +630,10 @@ function Lane({ area }: { area: Area }) {
           <span className="text-[12px] text-fg-subtle">{plural(mine.length, "routine")}</span>
         </Ghost>
       )}
-      {shown.map((item) => (
-        <Card key={item.id} item={item} />
-      ))}
-      {running.map((task) => (
-        <div key={task.id} className="rounded-lg border border-dashed border-border-strong px-3 py-2.5 text-[12px] text-fg-subtle">
-          <div className="flex items-center gap-1.5">
-            <LoaderCircle className="size-3.5 animate-spin text-accent" />
-            <RunnerIcon runner={task.runner ?? "claude"} />
-            <span className="font-medium text-fg-muted">{runnerName[task.runner ?? "claude"]}</span>
-            <span className="tabular ml-auto">
-              {task.done}/{task.total} {task.unit}
-            </span>
-          </div>
-          <div className="mt-1 line-clamp-2">{task.title}</div>
-        </div>
-      ))}
-      {created.map((task) => (
+      {mine.map((task) => (
         <TaskCard key={task.id} task={task} />
       ))}
-      {created.length === 0 && shown.length === 0 && running.length === 0 && queued === 0 && <div className="py-2 text-[12px] text-fg-faint">{mine.length ? "Nothing unresolved" : "No routines yet"}</div>}
-      {queued > 0 && (
-        <div className={cn("flex items-center gap-1.5 text-[12px]", holding ? "text-warn" : "text-fg-faint")}>
-          {holding ? <CirclePause className="size-3.5" /> : <Clock className="size-3.5" />}
-          {plural(queued, "routine")} {holding ? "held, the board is full" : "waiting"}
-        </div>
-      )}
-      {settled > 0 && !showResolved && (
-        <button type="button" data-card onClick={() => set({ showResolved: true })} className="self-start text-[12px] text-fg-faint hover:text-fg-muted">
-          {settled} resolved or dismissed
-        </button>
-      )}
+      {!mine.length && <div className="py-2 text-[12px] text-fg-faint">No routines yet</div>}
     </Column>
   );
 }

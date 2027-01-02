@@ -1,17 +1,7 @@
 import { create } from "zustand";
 import { api, isTauri, type Board } from "./lib/api";
 import { NOTE_WIDTH, noteBoxes, pushes, spaceBoxes, under } from "./lib/layout";
-import * as mock from "./mock";
-import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Item, Kind, LogEntry, Run, Schedule, Severity, Space, Status, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Priority, Progress, Workspace } from "./types";
-
-/**
- * Whether agents work on the board: only the sample ones, in a plain browser. How tasks run isn't
- * decided yet, so the app leaves out what controls and reports on agents.
- */
-export const hasAgents = !isTauri;
-
-/** How many tasks agents work on at once. */
-export const MAX_RUNNING = 2;
+import type { ActionItem, Area, Label, Due, DueOrder, Settings, SettingsSection, Editing, Focus, Run, Schedule, Space, Status, Suggestion, Task, View, LinearConnection, LinearLocked, Note, Point, Position, Priority, Progress, Workspace } from "./types";
 
 /** Where a task can be put: a group, or with `null` the problem space's tasks in no group. */
 export interface Place {
@@ -58,7 +48,6 @@ interface State {
   spaces: Space[];
   areas: Area[];
   tasks: Task[];
-  items: Item[];
   /** Every time a task was done, the latest first. */
   runs: Run[];
   actionItems: ActionItem[];
@@ -69,14 +58,6 @@ interface State {
   linearWaiting: string | null;
   /** The workspaces whose tasks don't offer to connect Linear. */
   linearDismissed: string[];
-  log: LogEntry[];
-  /** Agents take a new task only while fewer items than this are unresolved. */
-  limit: number;
-  /** True while tasks wait because the board is full. */
-  holding: boolean;
-  paused: boolean;
-  now: number;
-
   view: View;
   /** The problem space in focus is also the one the due tasks and action items are narrowed to. */
   focus: Focus;
@@ -84,9 +65,6 @@ interface State {
   handWritten: boolean;
   /** Bumped to fly to the focus again (after panning away from it). */
   flight: number;
-  filter: "all" | Kind;
-  showResolved: boolean;
-  logOpen: boolean;
   shortcutsOpen: boolean;
   /** Whether the dialog with the prompt that schedules an agent is open. */
   /** The workspace that an agent is being connected to. */
@@ -139,7 +117,6 @@ interface State {
   renameWorkspace: (id: string, name: string) => Promise<void>;
   /** With everything in it. If it's open, another one is opened first. */
   deleteWorkspace: (id: string) => Promise<void>;
-  tick: () => void;
   /** These show a view, at one of what it lists if given. It shows all problem spaces if the one in focus would hide that. */
   showBoard: () => void;
   showDue: (at?: DueAt) => void;
@@ -147,15 +124,9 @@ interface State {
   showHandWritten: () => void;
   focusBoard: () => void;
   focusSpace: (id: string) => void;
-  focusItem: (id: string) => void;
-  focusTask: (id: string) => void;
-  /** Esc: from an item to its space, from a space to the board. */
+  /** Esc: from a report in full width to the queue, and from a space to the board. */
   stepOut: () => void;
-  stepItem: (by: 1 | -1) => void;
   stepSpace: (by: 1 | -1) => void;
-  nextUnread: () => void;
-  settle: (id: string, state: Item["state"]) => void;
-  ask: (id: string, text: string) => void;
   /** Starts writing something in place, or stops. */
   edit: (editing: Editing | null) => void;
   /** These create one with a name to type over. Without a problem space it's the one in focus, and while there's none at all, it's a problem space they create. */
@@ -237,10 +208,9 @@ interface State {
   dismissLinear: () => void;
   disconnectLinear: (of: string, ask?: boolean) => Promise<void>;
   createTicket: (id: string, teamId: string) => Promise<void>;
-  setLimit: (limit: number) => void;
   toggleSection: (id: string) => void;
   showAllSections: () => void;
-  set: (patch: Partial<Pick<State, "workspacesOpen" | "filter" | "showResolved" | "logOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "updateOpen" | "deleting" | "paused" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
+  set: (patch: Partial<Pick<State, "workspacesOpen" | "shortcutsOpen" | "connectOpen" | "promptOf" | "scheduleOf" | "history" | "dueAt" | "reading" | "actionAt" | "settingsOf" | "revisions" | "updateOpen" | "deleting" | "dragging" | "dropAt" | "dropSlot" | "moving" | "saveError">>) => void;
 }
 
 /** One after the other, so that of two changes in a row the second is what's kept. */
@@ -271,60 +241,7 @@ function withMovedSpace(spaces: Space[], id: string, before: string | null): Spa
   return rest;
 }
 
-let logId = 0;
-let itemId = mock.items.length;
-let runId = mock.runs.length;
-
-const entry = (who: LogEntry["who"], command: string, note?: string, session?: string): LogEntry => ({
-  id: ++logId,
-  at: Date.now(),
-  who,
-  command,
-  note,
-  session,
-});
-
-/** The session a task runs in, as the log names it. */
-const sessionOf = (task: Task) => (task.runner === "haiku" ? "api" : `session ${task.id.replace("t", "7f3a")}`);
-
-const severityRank: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
-
-export const openCount = (items: Item[]) => items.filter((i) => i.state === "open").length;
-
-/** An area's items as its lane lists them: problems by severity, then findings, oldest first. */
-export function laneItems(items: Item[], areaId: string, filter: State["filter"], showResolved: boolean): Item[] {
-  return items
-    .filter((i) => i.areaId === areaId && (filter === "all" || i.kind === filter) && (showResolved || i.state === "open"))
-    .sort(
-      (a, b) =>
-        Number(a.state !== "open") - Number(b.state !== "open") ||
-        Number(a.kind === "finding") - Number(b.kind === "finding") ||
-        severityRank[a.severity ?? "low"] - severityRank[b.severity ?? "low"] ||
-        a.at - b.at,
-    );
-}
-
-/** Every item on the board in reading order: space by space, lane by lane. J and K walk this. */
-export function boardItems(s: Pick<State, "spaces" | "areas" | "items" | "filter" | "showResolved">): Item[] {
-  return s.spaces.flatMap((space) =>
-    s.areas.filter((a) => a.spaceId === space.id).flatMap((a) => laneItems(s.items, a.id, s.filter, s.showResolved)),
-  );
-}
-
-export function spaceOfItem(s: Pick<State, "areas">, item: Item): string {
-  return s.areas.find((a) => a.id === item.areaId)!.spaceId;
-}
-
-/** The space in focus, directly or through one of its items. */
-export function focusedSpace(s: Pick<State, "focus" | "items" | "areas">): string | null {
-  if (s.focus.type === "space") return s.focus.id;
-  if (s.focus.type === "item") {
-    const id = s.focus.id;
-    const item = s.items.find((i) => i.id === id);
-    return item ? spaceOfItem(s, item) : null;
-  }
-  return null;
-}
+export const focusedSpace = (s: Pick<State, "focus">): string | null => (s.focus.type === "space" ? s.focus.id : null);
 
 /** The run that suggested an action item and the task it was of, unless the item was written by hand or the task is gone. */
 export function sourceOf(s: Pick<State, "runs" | "tasks">, item: Pick<ActionItem, "suggestionId">): { run: Run; task: Task } | null {
@@ -436,9 +353,7 @@ export const useStore = create<State>((set, get) => {
   /** Shows a board that took the place of the one there was, of which nothing can stay open. */
   const replace = async (work: () => Promise<Board>) => {
     const board = await inTurn(work);
-    // The sample's problems and findings aren't part of the board: they come with the groups they're in.
-    const items = hasAgents ? mock.items.filter((i) => board.areas.some((a) => a.id === i.areaId)) : [];
-    set({ ...board, items, loadError: null, saveError: null, editing: null, promptOf: null, scheduleOf: null, history: null, dueAt: null, reading: false, actionAt: null });
+    set({ ...board, loadError: null, saveError: null, editing: null, promptOf: null, scheduleOf: null, history: null, dueAt: null, reading: false, actionAt: null });
     get().focusBoard();
   };
 
@@ -461,7 +376,6 @@ export const useStore = create<State>((set, get) => {
           focus: { type: "board" },
           handWritten: false,
           flight: s.flight + 1,
-          filter: "all",
           editing: null,
           promptOf: null,
           scheduleOf: null,
@@ -474,7 +388,6 @@ export const useStore = create<State>((set, get) => {
           dropSlot: null,
           moving: null,
           hiddenSections: {},
-          holding: false,
         }));
       });
       localStorage.setItem(LAST_WORKSPACE, id);
@@ -491,31 +404,16 @@ export const useStore = create<State>((set, get) => {
   spaces: [],
   areas: [],
   tasks: [],
-  items: hasAgents ? mock.items : [],
   runs: [],
   actionItems: [],
   notes: [],
   linears: {},
   linearWaiting: null,
   linearDismissed: JSON.parse(localStorage.getItem(LINEAR_DISMISSED) ?? "[]") as string[],
-  log: [
-    { ...entry("claude", "roshi routine next", "Watch sessions that leave at the delivery step", "session 7f3a2"), at: Date.now() - 0.6 * HOUR },
-    { ...entry("claude", "roshi routine next", "Place 12 orders with different carts", "session 7f3a5"), at: Date.now() - 0.9 * HOUR },
-    { ...entry("claude", 'roshi problem add --severity high --seen 3/3 "A cart with 60 items shows nothing for 40 seconds after Pay"', "#7", "session 7f3a5"), at: Date.now() - 0.87 * HOUR },
-    { ...entry("claude", "roshi progress 22/40", undefined, "session 7f3a2"), at: Date.now() - 60_000 },
-  ].sort((a, b) => a.at - b.at),
-  limit: 14,
-  holding: false,
-  paused: false,
-  now: Date.now(),
-
   view: "board",
   focus: { type: "board" },
   handWritten: false,
   flight: 0,
-  filter: "all",
-  showResolved: false,
-  logOpen: false,
   shortcutsOpen: false,
   connectOpen: null,
   editing: null,
@@ -598,61 +496,6 @@ export const useStore = create<State>((set, get) => {
     await get().loadWorkspaces();
   },
 
-  tick: () =>
-    set((s) => {
-      const now = Date.now();
-      if (s.paused) return { now };
-      let { items, runs } = s;
-      const log: LogEntry[] = [];
-      const tasks = s.tasks.map((task) => {
-        if (task.status !== "running" || !task.runner) return task;
-        const done = task.done + 1;
-        const session = sessionOf(task);
-        for (const emit of task.emits) {
-          if (emit.at !== done || !task.areaId) continue;
-          if (emit.bump) {
-            const known = items.find((i) => i.id === emit.bump);
-            if (!known) continue;
-            items = items.map((i) => (i === known ? { ...i, seen: i.seen + 1 } : i));
-            log.push(entry(task.runner, `roshi problem add "${known.title}"`, undefined, session));
-            log.push(entry("haiku", `merge → #${known.id.slice(1)}`, `Same as a known ${known.kind}: seen ${known.seen} → ${known.seen + 1}, no new card`, "api"));
-          } else if (emit.item) {
-            const id = `i${++itemId}`;
-            items = [...items, { ...emit.item, id, areaId: task.areaId, taskId: task.id, state: "open", unread: true, at: now, thread: [] }];
-            const flags = emit.item.kind === "problem" ? `--severity ${emit.item.severity}` : `--stat "${emit.item.stat?.value}"`;
-            log.push(entry(task.runner, `roshi ${emit.item.kind} add ${flags} "${emit.item.title}"`, `#${id.slice(1)}`, session));
-          }
-        }
-        if (done >= task.total) {
-          log.push(entry(task.runner, "roshi done", task.title, session));
-          runs = runs.map((r) => (r.taskId === task.id && r.completedAt === null ? { ...r, completedAt: now, result: `Sample result. All ${task.total} ${task.unit} are done, and what was seen is on the board.` } : r));
-          return { ...task, done: task.total, status: "done" as const };
-        }
-        if (done % 5 === 0) log.push(entry(task.runner, `roshi progress ${done}/${task.total}`, undefined, session));
-        return { ...task, done };
-      });
-
-      // Hand out the next task, unless the board is full.
-      const open = openCount(items);
-      const waiting = tasks.findIndex((t) => t.status === "queued");
-      let holding = false;
-      if (waiting >= 0 && tasks.filter((t) => t.status === "running").length < MAX_RUNNING) {
-        if (open < s.limit) {
-          const next = tasks[waiting];
-          tasks[waiting] = { ...next, status: "running", message: "" };
-          log.push(entry(next.runner ?? "claude", "roshi routine next", next.title, sessionOf(next)));
-          runs = [{ id: `r${++runId}`, taskId: next.id, model: mock.modelOf[next.runner ?? "claude"], message: next.message, result: "", startedAt: now, completedAt: null, reviewedAt: null, useful: false, memory: null, artifacts: [], suggestions: [] }, ...runs];
-        } else {
-          holding = true;
-          if (!s.holding) {
-            const count = tasks.filter((t) => t.status === "queued").length;
-            log.push(entry("roshi", "hold", `${open} of ${s.limit} unresolved. ${count} ${count === 1 ? "routine waits" : "routines wait"} until you resolve some.`));
-          }
-        }
-      }
-      return { now, items, tasks, runs, holding, log: [...s.log, ...log].slice(-200) };
-    }),
-
   showBoard: () => set({ view: "board", handWritten: false }),
   showDue: (at) => {
     const s = get();
@@ -674,44 +517,10 @@ export const useStore = create<State>((set, get) => {
   },
   focusBoard: () => set((s) => ({ focus: { type: "board" }, handWritten: false, flight: s.flight + 1 })),
   focusSpace: (id) => set((s) => ({ focus: { type: "space", id }, handWritten: false, flight: s.flight + 1 })),
-  focusItem: (id) =>
-    set((s) => ({
-      focus: { type: "item", id },
-      flight: s.flight + 1,
-      items: s.items.map((i) => (i.id === id && i.unread ? { ...i, unread: false } : i)),
-    })),
-  focusTask: (id) => {
-    const s = get();
-    const task = s.tasks.find((t) => t.id === id)!;
-    const first = boardItems(s).find((i) => i.taskId === id);
-    if (first) s.focusItem(first.id);
-    else s.focusSpace(task.spaceId);
-  },
   stepOut: () => {
     const s = get();
     if (s.view === "due" && s.reading) return set({ reading: false });
-    if (s.focus.type === "item") {
-      const space = focusedSpace(s);
-      if (space) return s.focusSpace(space);
-    }
     s.focusBoard();
-  },
-  stepItem: (by) => {
-    const s = get();
-    const list = boardItems(s);
-    if (!list.length) return;
-    let index: number;
-    if (s.focus.type === "item") {
-      const id = s.focus.id;
-      index = list.findIndex((i) => i.id === id) + by;
-    } else {
-      // From a space: its first item (or its last, going back). From the board: the first of all.
-      const space = focusedSpace(s);
-      const inSpace = list.filter((i) => space && spaceOfItem(s, i) === space);
-      const target = inSpace.length ? (by === 1 ? inSpace[0] : inSpace[inSpace.length - 1]) : list[0];
-      index = list.indexOf(target);
-    }
-    s.focusItem(list[(index + list.length) % list.length].id);
   },
   stepSpace: (by) => {
     const s = get();
@@ -719,40 +528,6 @@ export const useStore = create<State>((set, get) => {
     if (!s.spaces.length) return;
     const index = current ? s.spaces.findIndex((sp) => sp.id === current) + by : by === 1 ? 0 : s.spaces.length - 1;
     s.focusSpace(s.spaces[(index + s.spaces.length) % s.spaces.length].id);
-  },
-  nextUnread: () => {
-    const s = get();
-    const list = boardItems(s);
-    const from = s.focus.type === "item" ? list.findIndex((i) => i.id === (s.focus as { id: string }).id) : -1;
-    const next = [...list.slice(from + 1), ...list.slice(0, from + 1)].find((i) => i.unread);
-    if (next) s.focusItem(next.id);
-  },
-  settle: (id, state) => {
-    const s = get();
-    const before = boardItems(s);
-    const index = before.findIndex((i) => i.id === id);
-    const items = s.items.map((i) => (i.id === id ? { ...i, state, unread: false } : i));
-    set({ items });
-    // Hidden once settled: move on to what took its place, staying in the space.
-    if (state !== "open" && !s.showResolved && s.focus.type === "item" && s.focus.id === id) {
-      const space = spaceOfItem(s, before[index]);
-      const after = boardItems({ ...s, items });
-      const next = [after[index], after[index - 1]].find((i) => i && spaceOfItem(s, i) === space);
-      if (next) get().focusItem(next.id);
-      else get().focusSpace(space);
-    }
-  },
-  ask: (id, text) => {
-    const item = get().items.find((i) => i.id === id)!;
-    const task = get().tasks.find((t) => t.id === item.taskId)!;
-    const say = (from: "you" | "agent", message: string) =>
-      set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, thread: [...i.thread, { from, text: message, at: Date.now() }] } : i)) }));
-    say("you", text);
-    set((s) => ({ log: [...s.log, entry("roshi", `ask #${id.slice(1)} → ${sessionOf(task)}`, text)] }));
-    setTimeout(() => {
-      say("agent", "Sample reply. In the app, the session that reported this answers here with `roshi reply`, from what it saw. It answers the question and proposes nothing.");
-      set((s) => ({ log: [...s.log, entry(task.runner ?? "claude", `roshi reply #${id.slice(1)}`, undefined, sessionOf(task))] }));
-    }, 1800);
   },
   edit: (editing) => set({ editing }),
   createSpace: async (at) => {
@@ -871,7 +646,6 @@ export const useStore = create<State>((set, get) => {
       spaces: s.spaces.filter((sp) => sp.id !== id),
       areas: s.areas.filter((a) => a.spaceId !== id),
       tasks: s.tasks.filter((t) => t.spaceId !== id),
-      items: s.items.filter((i) => spaceOfItem(s, i) !== id),
       runs: s.runs.filter((r) => s.tasks.find((t) => t.id === r.taskId)?.spaceId !== id),
       ...(inFocus && { focus: { type: "board" } }),
     }));
@@ -879,12 +653,9 @@ export const useStore = create<State>((set, get) => {
   },
   deleteArea: async (id) => {
     if (!(await deleted(() => api.deleteArea(id)))) return;
-    const { focus, items, areas } = get();
-    if (focus.type === "item" && items.find((i) => i.id === focus.id)?.areaId === id) get().focusSpace(areas.find((a) => a.id === id)!.spaceId);
     set((s) => ({
       areas: s.areas.filter((a) => a.id !== id),
       tasks: s.tasks.map((t) => (t.areaId === id ? { ...t, areaId: null } : t)),
-      items: s.items.filter((i) => i.areaId !== id),
     }));
   },
   deleteTask: async (id) => {
@@ -1066,7 +837,6 @@ export const useStore = create<State>((set, get) => {
       const { ticket } = await api.createTicket(item, teamId);
       set((s) => ({ actionItems: s.actionItems.map((a) => (a.id === id ? { ...a, ticket } : a)) }));
     }),
-  setLimit: (limit) => set({ limit: Math.max(1, Math.min(40, limit)) }),
   toggleSection: (id) => set((s) => ({ hiddenSections: { ...s.hiddenSections, [id]: !s.hiddenSections[id] } })),
   showAllSections: () => set({ hiddenSections: {} }),
   set: (patch) => set(patch),
